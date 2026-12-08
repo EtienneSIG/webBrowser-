@@ -51,14 +51,17 @@ const outputs = await build({
 });
 const executables = outputs.filter(file => file.toLowerCase().endsWith('.exe'));
 if (executables.length !== 1) throw new Error('Installateur signé introuvable.');
-const verify = spawnSync('powershell.exe', [
+const systemRoot = process.env.SystemRoot;
+if (!systemRoot || !path.isAbsolute(systemRoot)) throw new Error('Répertoire système Windows introuvable.');
+const psHome = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0');
+const verify = spawnSync(path.join(psHome, 'powershell.exe'), [
   '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
   '-File', path.join(root, 'scripts', 'verify-publisher.ps1'),
   '-Installer', executables[0],
   '-Application', path.join(out, 'win-unpacked', 'PapaBrowser.exe'),
   '-Publisher', publisher,
   ...(hasAgent ? ['-Agent', path.join(out, 'win-unpacked', 'resources', 'agent', 'Papa.WindowsAgent.exe')] : []),
-], { cwd: root, encoding: 'utf8' });
+], { cwd: root, encoding: 'utf8', env: { ...process.env, PSModulePath: path.join(psHome, 'Modules') } });
 if (verify.status !== 0) {
   if (verify.stderr) console.error(verify.stderr);
   if (verify.error) console.error(verify.error.message);
