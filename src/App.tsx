@@ -278,6 +278,10 @@ function App() {
           <button className="icon-button" aria-label="Réduire le zoom" disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => api.zoom(-1))}>−</button>
           <button className="icon-button" aria-label="Agrandir le zoom" disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => api.zoom(1))}>+</button>
         </div>
+        {page === 'browser' && <button className="secondary-button external-browser" disabled={!api || !browser.url} onClick={() => {
+          if (!api) return
+          api.openExternalBrowser().catch(() => fail('Impossible d’ouvrir cette page dans votre navigateur habituel.'))
+        }}>Utiliser mon navigateur habituel</button>}
       </div>
       {api && <nav className="tabs-row" aria-label="Onglets Internet">
         {browser.tabs.map(tab => <div className="web-tab" key={tab.id}>

@@ -47,9 +47,14 @@ formats et profils réels doivent encore être vérifiés sur Windows 11.
 
 ## Limites connues
 
-La publication ne fournit ni installateur signé, ni mises à jour automatiques,
-ni gestionnaire de mots de passe/autofill, ni gestion d'extensions. Les
-fenêtres surgissantes et demandes de permissions sont refusées ; certains
+La publication d'essai ne fournit ni installateur signé, ni mises à jour automatiques,
+ni gestionnaire de mots de passe/autofill, ni gestion d'extensions. Le bouton
+**Utiliser mon navigateur habituel** propose, après confirmation, d'ouvrir la
+page dans le navigateur par défaut, qui peut avoir son propre gestionnaire :
+l'adresse complète lui est transmise. Ce n'est pas un gestionnaire intégré.
+Une construction d'installateur signé est prévue pour un éditeur disposant
+d'un certificat, mais n'active pas les mises à jour.
+Les fenêtres surgissantes et demandes de permissions sont refusées ; certains
 sites d'authentification peuvent en avoir besoin. La compatibilité des sites
 bancaires, administratifs et de streaming protégés n'est pas certifiée.
 

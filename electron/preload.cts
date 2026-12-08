@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('papa', {
   showBrowser: (visible: boolean) => ipcRenderer.invoke('browser:show', visible),
   setBrowserInset: (inset: number) => ipcRenderer.invoke('browser:inset', inset),
   browserState: () => ipcRenderer.invoke('browser:state'),
+  openExternalBrowser: () => ipcRenderer.invoke('browser:open-external'),
   newTab: () => ipcRenderer.invoke('browser:new-tab'),
   selectTab: (id: string) => ipcRenderer.invoke('browser:select-tab', id),
   closeTab: (id: string) => ipcRenderer.invoke('browser:close-tab', id),

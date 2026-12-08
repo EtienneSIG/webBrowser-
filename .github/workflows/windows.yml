@@ -33,6 +33,30 @@ jobs:
         run: |
           $env:PAPA_SMOKE_EXECUTABLE = (Resolve-Path artifacts/PapaBrowser-win32-x64/PapaBrowser.exe).Path
           node tests/electron-smoke.mjs
+      - name: Build and verify a test-signed installer
+        shell: pwsh
+        run: |
+          $certificate = $null
+          $publicFile = Join-Path $env:RUNNER_TEMP 'papa-update-test.cer'
+          $privateFile = Join-Path $env:RUNNER_TEMP 'papa-update-test.pfx'
+          try {
+            $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Papa Browser Test, O=Papa Browser Tests' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(1)
+            Export-Certificate -Cert $certificate -FilePath $publicFile | Out-Null
+            Import-Certificate -FilePath $publicFile -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            $env:CSC_KEY_PASSWORD = [guid]::NewGuid().ToString()
+            $password = ConvertTo-SecureString $env:CSC_KEY_PASSWORD -AsPlainText -Force
+            Export-PfxCertificate -Cert $certificate -FilePath $privateFile -Password $password | Out-Null
+            $env:CSC_LINK = $privateFile
+            $env:PAPA_SIGNING_PUBLISHER = $certificate.Subject
+            npm run package:signed-windows
+            if ($LASTEXITCODE -ne 0) { throw 'Test installer build failed.' }
+          } finally {
+            if ($certificate) {
+              Remove-Item "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+            }
+            Remove-Item $publicFile, $privateFile -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PapaBrowser-Windows-x64-non-signe

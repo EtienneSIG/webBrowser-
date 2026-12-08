@@ -171,9 +171,12 @@ try {
   const first = await evaluate('window.papa.browserState()');
   await click('+ Nouvel onglet');
   await waitFor(async () => (await evaluate('window.papa.browserState()')).tabs.length === 2, 'Second tab unavailable');
+  await waitFor(() => evaluate("document.querySelector('.external-browser')?.disabled"), 'External browser button should be disabled on a blank tab');
+  assert.equal(await evaluate("(async () => { try { await window.papa.openExternalBrowser(); return false } catch { return true } })()"), true);
   await evaluate(`window.papa.navigate('${url}/redirect')`);
   const second = await evaluate('window.papa.browserState()');
   assert.equal(second.url, `${url}/account?code=secret`);
+  await waitFor(() => evaluate("document.querySelector('.external-browser') && !document.querySelector('.external-browser').disabled"), 'External browser button unavailable');
   assert.equal(secondTabHasSession, true);
   await evaluate(`window.papa.selectTab('${first.activeId}')`);
   assert.equal((await evaluate('window.papa.browserState()')).url, `${url}/`);

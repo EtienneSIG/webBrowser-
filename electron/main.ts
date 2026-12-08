@@ -7,6 +7,7 @@ import { AdminAuth } from './admin.js';
 import { BrowserTabs } from './browser.js';
 import { Downloads } from './downloads.js';
 import { History } from './history.js';
+import { openInExternalBrowser } from './open-external.js';
 import { renderReportPdf } from './report-export.js';
 import { writeLocalFile } from './local-file.js';
 import { WindowsAgent, type AgentStatus } from './windows-agent.js';
@@ -18,6 +19,7 @@ import { OperationsStore, reportHtml, reportJson } from './operations/index.js';
 import type { EventQuery, ReportQuery, RetentionSettings } from './operations/model.js';
 import { cleanRetention, eventRisk, eventType, integer, object, queryPeriod } from './operations/validation.js';
 
+app.setName('papa-browser');
 const here = path.dirname(fileURLToPath(import.meta.url));
 let window: BrowserWindow;
 let browser: BrowserTabs;
@@ -81,6 +83,23 @@ function registerBrowserHandlers() {
     browser.setInset(value);
   });
   handle('browser:state', () => browser.state());
+  handle('browser:open-external', () => openInExternalBrowser(
+    browser.contents.getURL(),
+    async domain => {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'question',
+        title: 'Ouvrir dans votre navigateur habituel',
+        message: `Ouvrir ${domain} dans votre navigateur habituel ?`,
+        detail: 'L’adresse complète sera transmise à ce navigateur. Son gestionnaire de mots de passe pourra éventuellement vous aider à vous connecter.',
+        buttons: ['Annuler', 'Ouvrir'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return answer.response === 1;
+    },
+    url => shell.openExternal(url),
+  ));
   handle('browser:new-tab', () => browser.newTab());
   handle('browser:select-tab', id => browser.select(assertId(id)));
   handle('browser:close-tab', id => browser.close(assertId(id)));

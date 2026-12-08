@@ -40,6 +40,36 @@ Windows vérifie le build et publie une archive en artefact lorsqu'il réussit.
 Une connexion est nécessaire pour récupérer les dépendances et ouvrir des sites,
 mais pas pour la gestion des données locales.
 
+## Préparer une distribution signée
+
+L'archive portable d'essai ne se met pas à jour. Pour préparer un installateur
+NSIS, il faut construire sur Windows avec un certificat Authenticode de signature
+de code reconnu et son mot de passe.
+Ne jamais placer de certificat privé, mot de passe ou jeton dans le dépôt ou
+dans l'application.
+
+Après `npm ci` et, si souhaité, la publication de l'agent ci-dessus :
+
+```powershell
+$env:CSC_LINK = 'C:\chemin\vers\certificat.pfx'
+$env:CSC_KEY_PASSWORD = '<mot de passe du certificat>'
+$env:PAPA_SIGNING_PUBLISHER = '<sujet complet exact du certificat Authenticode>'
+npm run package:signed-windows
+```
+
+Le sujet exact peut être consulté dans les propriétés du certificat ; il doit
+contenir au moins `CN=` et `O=`. La commande exige une chaîne de confiance
+Windows valide pour l'installateur, le navigateur et, s'il est inclus, l'agent.
+Elle indique le dossier de sortie contenant l'installateur. Ne publier aucun
+fichier si la vérification échoue. Le certificat privé doit rester uniquement
+sur la machine de signature protégée. Cet installateur ne fournit pas de
+mise à jour automatique.
+
+Il faut encore vérifier sur un poste Windows réel l'installation, la
+conservation des données de l'archive portable ainsi que l'expiration et le
+renouvellement du certificat. L'absence de certificat empêche actuellement de
+distribuer cet installateur signé.
+
 Tests : `npm test`, `node tests/electron-smoke.mjs` et
 `npx --no-install electron tests/electron-native.mjs` après le build. Sous
 Linux sans affichage, utiliser `xvfb-run -a` ; avec root uniquement, le test

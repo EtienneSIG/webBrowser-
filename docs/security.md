@@ -25,5 +25,12 @@ et transmet à l'application uniquement les types allowlistés. Pour rapprocher
 une exécution d'un téléchargement récent, il reçoit un condensat du chemin de
 destination, pas l'URL, les cookies, l'historique ni le contenu du fichier.
 
-Cette version n'a pas fait l'objet d'un audit de sécurité indépendant et ne
-fournit pas encore de mise à jour automatique ou de signature de distribution.
+Cette version n'a pas fait l'objet d'un audit de sécurité indépendant.
+L'archive d'essai est non signée et ne dispose pas de mises à jour.
+La mise à jour automatique n'est pas activée : la bibliothèque stable étudiée
+ne garantit pas la vérification de signature dans tous les cas. Les conditions
+de sécurité et les tests nécessaires sont décrits dans
+[`electron/updates/README.md`](../electron/updates/README.md).
+Papa Browser n'intègre pas de gestionnaire de mots de passe. L'ouverture
+volontaire d'une page dans le navigateur habituel en transmet l'adresse entière,
+éventuels paramètres compris, après confirmation de l'utilisateur.

@@ -38,6 +38,7 @@ p { line-height: 1.55; }
 .address input:focus-visible { outline: 0; }
 .address button { align-self: stretch; min-width: 78px; border: 0; border-left: 1px solid #dbe5e1; background: transparent; color: #20685f; font-weight: bold; }
 .address button span { margin-left: 4px; }
+.external-browser { flex: 0 0 auto; }
 .global-error { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 12px 5%; background: #fff0e8; color: #8a3325; font-size: 17px; border-bottom: 1px solid #edc8ba; }
 .global-error button { border: 0; background: transparent; min-width: 48px; min-height: 48px; font-size: 26px; color: inherit; }
 .main { min-height: calc(100vh - 211px); padding: 42px 5% 72px; }
@@ -121,6 +122,7 @@ select, .auth-form input { width: 100%; min-height: 48px; padding: 10px 12px; bo
 .primary-button, .secondary-button, .address input { font-size: 18px; }
 @media (max-width: 850px) {
   .topline { gap: 10px; padding: 0 3%; flex-wrap: wrap; }.top-nav { flex: 1; justify-content: flex-end; }.top-nav button { padding: 0 9px; }.header-note { display: none; }.address-row { padding: 10px 3%; gap: 5px; }.zoom-controls { display: none; }
+  .address-row { flex-wrap: wrap; }.external-browser { flex: 1 0 100%; }
   .admin-layout, .wizard-layout { grid-template-columns: 1fr; }.side-card { display: none; }.steps-card { display: flex; justify-content: space-between; padding: 8px; }.steps-card .side-label, .steps-help, .step-item small { display: none; }.step-item { min-height: 52px; }.main { padding: 30px 4% 55px; }
 }
 @media (max-width: 560px) {

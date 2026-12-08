@@ -64,6 +64,7 @@ export interface PapaAPI extends OperationsAPI, BookmarkManagementApi {
   showBrowser(visible: boolean): void | Promise<void>
   setBrowserInset(inset: number): Promise<void>
   browserState(): Promise<BrowserState>
+  openExternalBrowser(): Promise<boolean>
   newTab(): Promise<void>
   selectTab(id: string): Promise<void>
   closeTab(id: string): Promise<void>
