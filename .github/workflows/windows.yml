@@ -33,8 +33,15 @@ jobs:
         run: |
           $env:PAPA_SMOKE_EXECUTABLE = (Resolve-Path artifacts/PapaBrowser-win32-x64/PapaBrowser.exe).Path
           node tests/electron-smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PapaBrowser-Windows-x64-non-signe
+          path: artifacts/PapaBrowser-win32-x64/
+          if-no-files-found: error
+          retention-days: 30
       - name: Build and verify a test-signed installer
         shell: pwsh
+        timeout-minutes: 6
         run: |
           $certificate = $null
           $publicFile = Join-Path $env:RUNNER_TEMP 'papa-update-test.cer'
@@ -42,7 +49,8 @@ jobs:
           try {
             $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Papa Browser Test, O=Papa Browser Tests' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(1)
             Export-Certificate -Cert $certificate -FilePath $publicFile | Out-Null
-            Import-Certificate -FilePath $publicFile -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            certutil.exe -f -user -addstore Root $publicFile
+            if ($LASTEXITCODE -ne 0) { throw 'Could not trust the temporary test certificate.' }
             $env:CSC_KEY_PASSWORD = [guid]::NewGuid().ToString()
             $password = ConvertTo-SecureString $env:CSC_KEY_PASSWORD -AsPlainText -Force
             Export-PfxCertificate -Cert $certificate -FilePath $privateFile -Password $password | Out-Null
@@ -57,9 +65,3 @@ jobs:
             }
             Remove-Item $publicFile, $privateFile -ErrorAction SilentlyContinue
           }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: PapaBrowser-Windows-x64-non-signe
-          path: artifacts/PapaBrowser-win32-x64/
-          if-no-files-found: error
-          retention-days: 30
