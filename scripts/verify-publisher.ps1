@@ -12,6 +12,6 @@ foreach ($file in $files) {
     if ($signature.Status -ne 'Valid' -or
         $null -eq $signature.SignerCertificate -or
         $signature.SignerCertificate.Subject -cne $Publisher) {
-        throw 'Authenticode signature or publisher mismatch.'
+        throw "Authenticode signature or publisher mismatch: $file ($($signature.Status))."
     }
 }

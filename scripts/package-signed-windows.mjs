@@ -59,5 +59,9 @@ const verify = spawnSync('powershell.exe', [
   '-Publisher', publisher,
   ...(hasAgent ? ['-Agent', path.join(out, 'win-unpacked', 'resources', 'agent', 'Papa.WindowsAgent.exe')] : []),
 ], { cwd: root, encoding: 'utf8' });
-if (verify.status !== 0) throw new Error('La vérification Windows de la signature a échoué ; ne publiez pas ces fichiers.');
+if (verify.status !== 0) {
+  if (verify.stderr) console.error(verify.stderr);
+  if (verify.error) console.error(verify.error.message);
+  throw new Error('La vérification Windows de la signature a échoué ; ne publiez pas ces fichiers.');
+}
 console.log(`Installateur vérifié : ${executables[0]}`);
