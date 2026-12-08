@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { BookmarkNode, BookmarkStore, Folder, Metadata } from './index.js';
-import { bookmarkWebAddress, DEFAULT_BOOKMARK_HOME_HEADING, isBookmarkIcon } from './management.js';
+import { bookmarkWebAddress, DEFAULT_BOOKMARK_HOME_HEADING, isBookmarkIcon, normalizeUrl } from './management.js';
 import type {
-  AddBookmarkInput, BookmarkHome, BookmarkPinInput, BookmarkTile, ManagedBookmarkNode, ManagedFolder, UpdateBookmarkInput,
+  AddBookmarkInput, BookmarkHome, BookmarkPinInput, BookmarkTile, FrequentBookmark, ManagedBookmarkNode, ManagedFolder, UpdateBookmarkInput,
 } from './management.js';
 
 interface Row {
@@ -76,6 +76,11 @@ export class SQLiteBookmarkStore implements BookmarkStore {
         CREATE TABLE IF NOT EXISTS bookmark_home_settings (
           id INTEGER PRIMARY KEY CHECK(id = 1),
           heading TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS bookmark_usage (
+          id TEXT PRIMARY KEY NOT NULL REFERENCES bookmark_nodes(id) ON DELETE CASCADE,
+          opens INTEGER NOT NULL CHECK(opens > 0),
+          last_opened_at TEXT NOT NULL
         );
         `);
         const root = this.db.prepare("SELECT id FROM bookmark_nodes WHERE id = 'root' AND parent_id IS NULL AND type = 'folder'").get();
@@ -191,6 +196,18 @@ export class SQLiteBookmarkStore implements BookmarkStore {
     });
   }
 
+  savePage(name: string, address: string): { id: string; created: boolean } {
+    const url = checkedUrl(address);
+    const title = checkedText(name.trim() || url, 'bookmark name', 8192).slice(0, 256);
+    const key = normalizeUrl(url);
+    return this.transaction(() => {
+      const links = this.db.prepare("SELECT id, url FROM bookmark_nodes WHERE type = 'bookmark'").all() as { id: string; url: string }[];
+      const existing = links.find(link => normalizeUrl(link.url) === key);
+      if (existing) return { id: existing.id, created: false };
+      return { id: this.insert(this.rootId, 'bookmark', title, url, {}), created: true };
+    });
+  }
+
   updateBookmark(id: string, changes: UpdateBookmarkInput): void {
     this.transaction(() => {
       const node = this.requireNode(id);
@@ -199,8 +216,37 @@ export class SQLiteBookmarkStore implements BookmarkStore {
       const name = changes.name === undefined ? node.name : checkedText(changes.name, 'bookmark name', 256);
       const url = changes.url === undefined ? node.url : checkedUrl(changes.url);
       this.db.prepare('UPDATE bookmark_nodes SET name = ?, url = ? WHERE id = ?').run(name, url, id);
+      if (url !== node.url) this.db.prepare('DELETE FROM bookmark_usage WHERE id = ?').run(id);
     });
   }
+
+  useBookmark(id: string): string {
+    return this.transaction(() => {
+      const node = this.requireNode(id);
+      if (node.type !== 'bookmark') throw new Error('Only links can be opened');
+      const url = checkedUrl(node.url);
+      this.db.prepare(`
+        INSERT INTO bookmark_usage (id, opens, last_opened_at) VALUES (?, 1, ?)
+        ON CONFLICT(id) DO UPDATE SET opens = opens + 1, last_opened_at = excluded.last_opened_at
+      `).run(id, new Date().toISOString());
+      return url;
+    });
+  }
+
+  getFrequentBookmarks(): FrequentBookmark[] {
+    return this.db.prepare(`
+      SELECT n.id, n.name, n.url, COALESCE(p.icon, 'auto') AS icon, p.label,
+        COALESCE(u.opens, 0) AS opens
+      FROM bookmark_nodes n
+      LEFT JOIN bookmark_usage u ON u.id = n.id
+      LEFT JOIN bookmark_home_pins p ON p.id = n.id
+      WHERE n.type = 'bookmark'
+      ORDER BY COALESCE(u.opens, 0) DESC, u.last_opened_at DESC, n.rowid
+      LIMIT 8
+    `).all() as unknown as FrequentBookmark[];
+  }
+
+  clearBookmarkUsage(): void { this.db.exec('DELETE FROM bookmark_usage'); }
 
   moveBookmark(id: string, parentId: string, index?: number): void {
     this.transaction(() => {

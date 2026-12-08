@@ -12,6 +12,7 @@ export interface UpdateBookmarkInput { name?: string; url?: string }
 export interface BookmarkPinInput { icon?: BookmarkIcon; label?: string | null }
 export interface BookmarkTile { id: string; name: string; url: string; icon: BookmarkIcon; label: string | null }
 export interface BookmarkHome { heading: string; tiles: BookmarkTile[] }
+export interface FrequentBookmark extends BookmarkTile { opens: number }
 
 export function isBookmarkIcon(value: unknown): value is BookmarkIcon {
   return BOOKMARK_ICONS.some(icon => icon === value);
@@ -24,4 +25,11 @@ export function bookmarkWebAddress(value: string): URL | null {
   } catch {
     return null;
   }
+}
+
+export function normalizeUrl(value: string): string | null {
+  const url = bookmarkWebAddress(value);
+  if (!url) return null;
+  url.hash = '';
+  return url.href;
 }

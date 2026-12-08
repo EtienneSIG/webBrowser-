@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { parse } from 'parse5';
+import { normalizeUrl } from './management.js';
 
 export type MetadataValue = string | number | boolean | null | MetadataValue[] | { [key: string]: MetadataValue };
 export type Metadata = Record<string, MetadataValue>;
@@ -239,9 +240,7 @@ export function readProfile(profile: Profile, stagingDir?: string): Folder {
   return profile.format === 'firefox' ? readFirefox(profile.path, stagingDir) : parseChromium(readLimited(profile.path).toString('utf8'));
 }
 export function readBookmarkHtml(path: string): Folder { return parseBookmarkHtml(readLimited(path).toString('utf8')); }
-export function normalizeUrl(url: string): string | null {
-  try { const parsed = new URL(url); if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return null; parsed.hash = ''; return parsed.href; } catch { return null; }
-}
+export { normalizeUrl } from './management.js';
 
 function analyze(tree: Folder, existingUrls: string[], options: ImportOptions): ImportPreview {
   if (!['skip', 'new', 'all'].includes(options.strategy)) throw new Error('Invalid duplicate strategy');

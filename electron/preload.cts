@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('papa', {
   navigate: (input: string) => ipcRenderer.invoke('browser:navigate', input),
+  openBookmark: (id: string) => ipcRenderer.invoke('browser:open-bookmark', id),
+  openPdf: () => ipcRenderer.invoke('browser:open-pdf'),
   back: () => ipcRenderer.invoke('browser:back'),
   forward: () => ipcRenderer.invoke('browser:forward'),
   home: () => ipcRenderer.invoke('browser:home'),
@@ -15,6 +17,7 @@ contextBridge.exposeInMainWorld('papa', {
   newTab: () => ipcRenderer.invoke('browser:new-tab'),
   selectTab: (id: string) => ipcRenderer.invoke('browser:select-tab', id),
   closeTab: (id: string) => ipcRenderer.invoke('browser:close-tab', id),
+  bookmarkTab: (id: string) => ipcRenderer.invoke('browser:bookmark-tab', id),
   onBrowserState: (callback: (state: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, state: unknown) => callback(state);
     ipcRenderer.on('browser:state', listener);
@@ -40,6 +43,7 @@ contextBridge.exposeInMainWorld('papa', {
   listBookmarks: () => ipcRenderer.invoke('bookmarks:list'),
   listManagedBookmarks: () => ipcRenderer.invoke('bookmarks:tree'),
   getBookmarkHome: () => ipcRenderer.invoke('bookmarks:get-home'),
+  getFrequentBookmarks: () => ipcRenderer.invoke('bookmarks:frequent'),
   addBookmark: (input: unknown) => ipcRenderer.invoke('bookmarks:add', input),
   updateBookmark: (id: string, input: unknown) => ipcRenderer.invoke('bookmarks:update', id, input),
   moveBookmark: (id: string, parentId: string, index?: number) => ipcRenderer.invoke('bookmarks:move', id, parentId, index),

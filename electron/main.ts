@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { AdminAuth } from './admin.js';
 import { BrowserTabs } from './browser.js';
 import { Downloads } from './downloads.js';
 import { History } from './history.js';
+import { PdfDocuments, PDF_SCHEME } from './pdf.js';
 import { openInExternalBrowser } from './open-external.js';
 import { renderReportPdf } from './report-export.js';
 import { writeLocalFile } from './local-file.js';
@@ -20,6 +21,10 @@ import type { EventQuery, ReportQuery, RetentionSettings } from './operations/mo
 import { cleanRetention, eventRisk, eventType, integer, object, queryPeriod } from './operations/validation.js';
 
 app.setName('papa-browser');
+protocol.registerSchemesAsPrivileged([{
+  scheme: PDF_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+}]);
 const here = path.dirname(fileURLToPath(import.meta.url));
 let window: BrowserWindow;
 let browser: BrowserTabs;
@@ -27,6 +32,7 @@ let auth: AdminAuth;
 let store: SQLiteBookmarkStore;
 let downloads: Downloads;
 let history: History;
+const pdfDocuments = new PdfDocuments();
 let operations: OperationsStore;
 let pruneTimer: ReturnType<typeof setInterval>;
 let agentTimer: ReturnType<typeof setInterval> | undefined;
@@ -57,6 +63,21 @@ function registerBrowserHandlers() {
   handle('browser:navigate', (input) => {
     if (typeof input !== 'string') throw new Error('Adresse invalide.');
     return browser.navigate(input);
+  });
+  handle('browser:open-bookmark', id => browser.navigate(store.useBookmark(assertId(id))));
+  handle('browser:open-pdf', async () => {
+    if (browser.state().tabs.length >= 20) throw new Error('Fermez un onglet avant d’ouvrir un PDF.');
+    const selection = await dialog.showOpenDialog(window, {
+      title: 'Ouvrir un PDF',
+      properties: ['openFile'],
+      filters: [{ name: 'Documents PDF', extensions: ['pdf'] }],
+    });
+    if (selection.canceled) return false;
+    if (selection.filePaths.length !== 1) throw new Error('Sélectionnez un seul fichier PDF.');
+    const document = pdfDocuments.open(selection.filePaths[0]);
+    try { await browser.openPdf(document); }
+    catch (error) { pdfDocuments.release(document.url); throw error; }
+    return true;
   });
   handle('browser:back', () => {
     if (browser.contents.navigationHistory.canGoBack()) browser.contents.navigationHistory.goBack();
@@ -103,8 +124,12 @@ function registerBrowserHandlers() {
   handle('browser:new-tab', () => browser.newTab());
   handle('browser:select-tab', id => browser.select(assertId(id)));
   handle('browser:close-tab', id => browser.close(assertId(id)));
+  handle('browser:bookmark-tab', id => {
+    const page = browser.bookmarkPage(assertId(id));
+    return store.savePage(page.title, page.url);
+  });
   handle('history:list', () => history.list());
-  handle('history:clear', () => history.clear());
+  handle('history:clear', () => { history.clear(); store.clearBookmarkUsage(); });
   handle('downloads:list', () => downloads.list());
   handle('downloads:reveal', id => {
     const file = downloads.revealPath(assertId(id));
@@ -152,32 +177,27 @@ function preparePreview(tree: Folder, source: string, profile: string) {
 
 function registerBookmarkHandlers() {
   handle('bookmarks:profiles', () => {
-    auth.require();
     profiles = new Map(discoverProfiles().map(profile => [randomUUID(), profile]));
     return [...profiles].map(([id, profile]) => ({ id, browser: browserNames[profile.browser], name: profile.name }));
   });
   handle('bookmarks:preview', id => {
-    auth.require();
     if (typeof id !== 'string' || !profiles.has(id)) throw new Error('Profil inconnu.');
     const profile = profiles.get(id)!;
     pending = null;
     return preparePreview(readProfile(profile, app.getPath('userData')), browserNames[profile.browser], profile.name);
   });
   handle('bookmarks:html', async () => {
-    auth.require();
     pending = null;
     const selection = await dialog.showOpenDialog(window, {
       title: 'Choisir un fichier de favoris',
       properties: ['openFile'],
       filters: [{ name: 'Fichiers de favoris HTML', extensions: ['html', 'htm'] }]
     });
-    auth.require();
     if (selection.canceled) return null;
     if (selection.filePaths.length !== 1) throw new Error('Fichier invalide.');
     return preparePreview(readBookmarkHtml(selection.filePaths[0]), 'Fichier HTML', path.basename(selection.filePaths[0]));
   });
   handle('bookmarks:import', (ids, mode) => {
-    auth.require();
     if (!pending) throw new Error('Choisissez d’abord une source.');
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100_001 ||
         !ids.every(id => typeof id === 'string' && id.length <= 128) ||
@@ -202,15 +222,14 @@ function registerBookmarkHandlers() {
   });
   handle('bookmarks:tree', () => store.listManagedBookmarks());
   handle('bookmarks:get-home', () => store.getBookmarkHome());
+  handle('bookmarks:frequent', () => store.getFrequentBookmarks());
   handle('bookmarks:add', input => {
-    auth.require();
     const { parentId, type, name, url } = object(input);
     if ((type !== 'bookmark' && type !== 'folder' && type !== 'category') ||
         typeof name !== 'string' || (url !== undefined && typeof url !== 'string')) throw new Error('Favori invalide.');
     return store.addBookmark({ parentId: folderId(parentId), type, name, url });
   });
   handle('bookmarks:update', (id, input) => {
-    auth.require();
     const { name, url } = object(input);
     if ((name !== undefined && typeof name !== 'string') || (url !== undefined && typeof url !== 'string')) {
       throw new Error('Favori invalide.');
@@ -218,13 +237,11 @@ function registerBookmarkHandlers() {
     store.updateBookmark(assertId(id), { name, url });
   });
   handle('bookmarks:move', (id, parentId, index) => {
-    auth.require();
     const target = index === undefined ? undefined : integer(index, 0, Number.MAX_SAFE_INTEGER, 'Position invalide.');
     store.moveBookmark(assertId(id), folderId(parentId), target);
   });
-  handle('bookmarks:delete', id => { auth.require(); store.deleteBookmark(assertId(id)); });
+  handle('bookmarks:delete', id => store.deleteBookmark(assertId(id)));
   handle('bookmarks:pin', (id, input) => {
-    auth.require();
     if (input === null) { store.setBookmarkPin(assertId(id), null); return; }
     const { icon, label } = object(input);
     if ((icon !== undefined && !isBookmarkIcon(icon)) ||
@@ -232,11 +249,9 @@ function registerBookmarkHandlers() {
     store.setBookmarkPin(assertId(id), { icon, label });
   });
   handle('bookmarks:move-pin', (id, index) => {
-    auth.require();
     store.moveBookmarkPin(assertId(id), integer(index, 0, Number.MAX_SAFE_INTEGER, 'Position invalide.'));
   });
   handle('bookmarks:home-heading', heading => {
-    auth.require();
     if (typeof heading !== 'string') throw new Error('Titre invalide.');
     if (store.getBookmarkHome().heading === heading.trim()) return;
     store.setBookmarkHomeHeading(heading);
@@ -357,7 +372,9 @@ async function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   const webSession = session.fromPartition('persist:papa-web');
-  browser = new BrowserTabs(window, webSession, (url, title) => history.record(url, title));
+  webSession.protocol.handle(PDF_SCHEME, request => pdfDocuments.respond(request));
+  browser = new BrowserTabs(window, webSession, (url, title) => history.record(url, title),
+    url => pdfDocuments.release(url));
   downloads = new Downloads(
     path.join(userData, 'downloads.sqlite'),
     () => { if (!window.isDestroyed()) window.webContents.send('downloads:changed'); },
@@ -407,4 +424,5 @@ app.on('will-quit', () => {
   downloads?.close();
   history?.close();
   store?.close();
+  pdfDocuments.close();
 });

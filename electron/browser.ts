@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import { WebContentsView } from 'electron';
 import { addressToUrl, isWebUrl } from './navigation.js';
+import type { LocalPdfDocument } from './pdf.js';
 
 interface Tab {
   id: string;
   view: WebContentsView;
   error: string;
+  pdf?: LocalPdfDocument;
 }
 
 export class BrowserTabs {
@@ -19,6 +21,7 @@ export class BrowserTabs {
     private readonly window: BrowserWindow,
     private readonly session: Session,
     private readonly onVisit: (url: string, title: string) => void,
+    private readonly onClosePdf: (url: string) => void,
   ) {
     this.active = this.create();
     window.on('resize', () => this.resize());
@@ -41,6 +44,7 @@ export class BrowserTabs {
       webPreferences: {
         nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
         webviewTag: false, session: this.session, devTools: false,
+        plugins: true,
       },
     });
     const tab: Tab = { id: randomUUID(), view, error: '' };
@@ -49,8 +53,9 @@ export class BrowserTabs {
     this.tabs.push(tab);
     const contents = view.webContents;
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    contents.on('will-navigate', (event, url) => { if (!isWebUrl(url)) event.preventDefault(); });
-    contents.on('will-redirect', (event, url) => { if (!isWebUrl(url)) event.preventDefault(); });
+    const allowed = (url: string) => isWebUrl(url) || tab.pdf?.url === url.split('#')[0];
+    contents.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault(); });
+    contents.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault(); });
     contents.on('did-start-loading', () => { tab.error = ''; this.emit(); });
     contents.on('did-stop-loading', () => this.emit());
     contents.on('did-navigate', () => this.emit());
@@ -82,14 +87,25 @@ export class BrowserTabs {
       url: contents.getURL(), title: contents.getTitle(), isLoading: contents.isLoading(),
       canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward(),
       activeId: this.active.id, error: this.active.error,
+      localPdfName: this.localPdfName(this.active),
       tabs: this.tabs.map(tab => ({
-        id: tab.id, title: tab.view.webContents.getTitle().slice(0, 160) || 'Nouvel onglet',
+        id: tab.id, title: this.localPdfName(tab) || tab.view.webContents.getTitle().slice(0, 160) || 'Nouvel onglet',
+        url: tab.view.webContents.getURL(),
       })),
     };
   }
 
   emit() {
     if (this.active && !this.window.isDestroyed()) this.window.webContents.send('browser:state', this.state());
+  }
+
+  bookmarkPage(id: string) {
+    const tab = this.tabs.find(candidate => candidate.id === id);
+    if (!tab) throw new Error('Onglet introuvable.');
+    const contents = tab.view.webContents;
+    const url = contents.getURL();
+    if (!isWebUrl(url)) throw new Error('Ouvrez une page Internet avant de créer un favori.');
+    return { title: contents.getTitle().slice(0, 256), url };
   }
 
   async navigate(input: string) {
@@ -102,6 +118,23 @@ export class BrowserTabs {
         throw new Error('Impossible de charger cette adresse.');
       }
     }
+  }
+
+  async openPdf(document: LocalPdfDocument) {
+    this.newTab();
+    const tab = this.active;
+    tab.pdf = document;
+    this.show(true);
+    try { await tab.view.webContents.loadURL(document.url); }
+    catch {
+      if (this.tabs.includes(tab)) this.close(tab.id);
+      throw new Error('Impossible de lire ce PDF. Il est peut-être endommagé.');
+    }
+    this.emit();
+  }
+
+  private localPdfName(tab: Tab): string | null {
+    return tab.pdf && tab.view.webContents.getURL().split('#')[0] === tab.pdf.url ? tab.pdf.name : null;
   }
 
   newTab() {
@@ -126,6 +159,7 @@ export class BrowserTabs {
     if (tab === this.active) this.active = this.tabs[Math.min(index, this.tabs.length - 1)] ?? this.create();
     this.window.contentView.removeChildView(tab.view);
     tab.view.webContents.close();
+    if (tab.pdf) this.onClosePdf(tab.pdf.url);
     this.resize();
     this.emit();
   }

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { BrowserState, Item, Preview, Profile, Result } from './types'
 import { DownloadsPanel, HistoryPanel } from './Activity'
-import { BookmarkManager, FavoriteTiles, type ManagedBookmarkNode, type ManagedFolder } from './BookmarkManager'
+import { BookmarkManager, FavoriteTiles, FrequentFavorites } from './BookmarkManager'
 import { OperationsAdmin } from './OperationsAdmin'
 import { AgentStatus } from './AgentStatus'
+import { normalizeUrl } from '../electron/bookmarks/management'
 
 type Page = 'home' | 'browser' | 'favorites' | 'activity' | 'admin'
 type Mode = 'skip' | 'new' | 'all'
 type AdminStatus = 'loading' | 'setup' | 'login' | 'authenticated' | 'unavailable'
 const adminSections = {
-  favorites: 'Favoris', downloads: 'Téléchargements', security: 'Sécurité', reports: 'Rapports', settings: 'Configuration',
+  security: 'Sécurité', reports: 'Rapports', settings: 'Configuration',
 } as const
 type AdminSection = keyof typeof adminSections
 
@@ -64,33 +65,24 @@ function FolderRow({ item, selected, toggle, depth = 0 }: {
   </div>
 }
 
-function FavoriteLinks({ items, onOpen }: { items: ManagedBookmarkNode[]; onOpen: (url: string) => void }) {
-  return <ul className="bookmark-list">
-    {items.map(item => <li key={item.id}>
-      {item.type === 'bookmark' ? <button onClick={() => onOpen(item.url)}>
-        <span className="small-icon"><Icon name="globe" size={19} /></span>
-        <span><strong>{item.name || item.url}</strong><small>{item.url}</small></span>
-        <Icon name="chevron" size={20} />
-      </button> : item.type === 'separator' ? <hr /> : <details className="favorite-folder">
-        <summary><Icon name="folder" size={21} /> {item.name || 'Dossier sans nom'}</summary>
-        {item.children.length ? <FavoriteLinks items={item.children} onOpen={onOpen} /> : <p>Ce dossier est vide.</p>}
-      </details>}
-    </li>)}
-  </ul>
-}
-
 function App() {
   const [page, setPage] = useState<Page>('home')
   const [activity, setActivity] = useState<'downloads' | 'history'>('downloads')
   const [browser, setBrowser] = useState(initialBrowser)
   const [address, setAddress] = useState('')
+  const [homeSearch, setHomeSearch] = useState('')
   const [error, setError] = useState('')
   const [admin, setAdmin] = useState<AdminStatus>('loading')
-  const [adminSection, setAdminSection] = useState<AdminSection>('favorites')
+  const [adminSection, setAdminSection] = useState<AdminSection>('security')
   const [password, setPassword] = useState('')
   const [passwordConfirm, setPasswordConfirm] = useState('')
   const [busy, setBusy] = useState(false)
-  const [bookmarkTree, setBookmarkTree] = useState<ManagedFolder | null>(null)
+  const [bookmarkUrls, setBookmarkUrls] = useState<Set<string>>(new Set())
+  const [bookmarkVersion, setBookmarkVersion] = useState(0)
+  const [savingTab, setSavingTab] = useState<string | null>(null)
+  const [bookmarkNotice, setBookmarkNotice] = useState('')
+  const [openingPdf, setOpeningPdf] = useState(false)
+  const bookmarkSaving = useRef(false)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [profileId, setProfileId] = useState('')
   const [wizard, setWizard] = useState(false)
@@ -117,7 +109,16 @@ function App() {
     return () => { active = false; unsubscribe() }
   }, [api])
 
-  useEffect(() => { setAddress(browser.url) }, [browser.url, browser.activeId])
+  useEffect(() => { setAddress(browser.localPdfName ? '' : browser.url) }, [browser.url, browser.activeId, browser.localPdfName])
+
+  useEffect(() => {
+    if (!api) return
+    let active = true
+    api.listBookmarks().then(links => {
+      if (active) setBookmarkUrls(new Set(links.map(link => normalizeUrl(link.url)).filter((url): url is string => url !== null)))
+    }).catch(() => { if (active) fail('Impossible de vérifier les favoris enregistrés.') })
+    return () => { active = false }
+  }, [api, page, result, bookmarkVersion])
 
   useEffect(() => {
     const chrome = chromeRef.current
@@ -134,19 +135,12 @@ function App() {
     Promise.resolve(api.showBrowser(page === 'browser')).catch(() => fail("Impossible d’afficher le navigateur."))
   }, [api, page])
 
-  useEffect(() => {
-    if (!api || page !== 'favorites') return
-    let active = true
-    api.listManagedBookmarks().then(items => { if (active) setBookmarkTree(items) }).catch(() => {
-      if (active) fail('Impossible de charger les favoris.')
-    })
-    return () => { active = false }
-  }, [api, page, result])
-
   function changePage(next: Page) {
     setError('')
+    setBookmarkNotice('')
     setPage(next)
-    if (next !== 'admin') { setWizard(false); setPassword(''); setPasswordConfirm('') }
+    setWizard(false)
+    if (next !== 'admin') { setPassword(''); setPasswordConfirm('') }
   }
 
   function invoke(action: () => void | Promise<void>) {
@@ -154,12 +148,12 @@ function App() {
     catch { fail('Cette action n’a pas pu être effectuée.') }
   }
 
-  function navigate(input: string) {
+  function navigate(input: string, bookmarkId?: string) {
     if (!input.trim()) return
     if (!api) { fail('Le navigateur est disponible dans l’application de bureau.'); return }
     setError('')
     setPage('browser')
-    invoke(() => api.navigate(input.trim()))
+    invoke(() => bookmarkId ? api.openBookmark(bookmarkId) : api.navigate(input.trim()))
   }
 
   function goHome() {
@@ -172,6 +166,26 @@ function App() {
     changePage('browser')
     invoke(() => api.newTab())
     document.getElementById('address')?.focus()
+  }
+
+  async function openPdf() {
+    if (!api || openingPdf) return
+    setOpeningPdf(true); setError('')
+    try { if (await api.openPdf()) changePage('browser') }
+    catch { fail('Impossible d’ouvrir ce PDF. Choisissez un fichier PDF lisible et réessayez.') }
+    finally { setOpeningPdf(false) }
+  }
+
+  async function saveTab(id: string) {
+    if (!api || bookmarkSaving.current) return
+    bookmarkSaving.current = true
+    setSavingTab(id); setError(''); setBookmarkNotice('')
+    try {
+      const saved = await api.bookmarkTab(id)
+      setBookmarkVersion(version => version + 1)
+      setBookmarkNotice(saved.created ? 'Favori ajouté. Retrouvez cette page dans Favoris.' : 'Cette page est déjà dans vos favoris.')
+    } catch { fail('Impossible d’enregistrer ce favori. Vérifiez que la page est toujours ouverte et réessayez.') }
+    finally { bookmarkSaving.current = false; setSavingTab(null) }
   }
 
   async function authenticate(event: FormEvent) {
@@ -249,93 +263,106 @@ function App() {
   return <div className="app">
     <div ref={chromeRef}>
     <header className="browser-header">
-      <div className="topline">
+      <nav className="tabs-row" aria-label="Onglets Internet">
         <button className="brand" onClick={goHome} aria-label="Papa Browser, accueil">
-          <span className="brand-mark"><Icon name="globe" size={21} /></span><span>Papa<span className="brand-light"> Browser</span></span>
+          <span className="brand-mark"><Icon name="globe" size={21} /></span><span className="brand-label">Papa Browser</span>
         </button>
-        <nav className="top-nav" aria-label="Navigation principale">
-          <button className={page === 'home' || page === 'browser' ? 'nav-active' : ''} onClick={goHome}><Icon name="home" size={19} /> Accueil</button>
-          <button className={page === 'favorites' ? 'nav-active' : ''} onClick={() => changePage('favorites')}><Icon name="star" size={19} /> Favoris</button>
-          <button className={page === 'activity' ? 'nav-active' : ''} onClick={() => changePage('activity')}>Activité</button>
-          <button className={page === 'admin' ? 'nav-active' : ''} onClick={() => changePage('admin')}><Icon name="settings" size={19} /> Administration</button>
-        </nav>
-        <span className="header-note"><span className="online-dot" /> Votre espace personnel</span>
-      </div>
+        {browser.tabs.map(tab => {
+          const url = normalizeUrl(tab.url)
+          const saved = url !== null && bookmarkUrls.has(url)
+          return <div className="web-tab" key={tab.id} data-active={page === 'browser' && browser.activeId === tab.id}>
+            <button className="tab-name" aria-current={page === 'browser' && browser.activeId === tab.id ? 'page' : undefined} title={tab.title} onClick={() => {
+              changePage('browser')
+              if (api) invoke(() => api.selectTab(tab.id))
+            }}><Icon name="globe" size={18} /><span>{tab.title}</span></button>
+            <button className="tab-bookmark" aria-label={`Ajouter aux favoris : ${tab.title}`} aria-pressed={saved}
+              title={saved ? 'Page déjà dans les favoris' : 'Ajouter cette page aux favoris'}
+              disabled={!api || !url || savingTab !== null} onClick={() => void saveTab(tab.id)}>
+              <Icon name="star" size={20} />
+            </button>
+            <button className="tab-close" aria-label={`Fermer ${tab.title}`} onClick={() => api && invoke(() => api.closeTab(tab.id))}>×</button>
+          </div>
+        })}
+        <button className="tab-add" aria-label="Nouvel onglet" title="Nouvel onglet" onClick={newTab} disabled={!api || browser.tabs.length >= 20}><span aria-hidden="true">+</span><span className="sr-only"> Nouvel onglet</span></button>
+        {page === 'browser' && browser.isLoading && <span className="load-status" role="status">Chargement…</span>}
+      </nav>
       <div className="address-row">
         <div className="browser-actions">
           <button className="icon-button" aria-label="Page précédente" disabled={!api || page !== 'browser' || !browser.canGoBack} onClick={() => api && invoke(() => api.back())}><Icon name="back" /></button>
           <button className="icon-button" aria-label="Page suivante" disabled={!api || page !== 'browser' || !browser.canGoForward} onClick={() => api && invoke(() => api.forward())}><Icon name="forward" /></button>
           <button className="icon-button" aria-label={browser.isLoading ? 'Arrêter le chargement' : 'Actualiser la page'} disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => browser.isLoading ? api.stop() : api.reload())}><Icon name={browser.isLoading ? 'stop' : 'reload'} /></button>
           <button className="icon-button" aria-label="Accueil" onClick={goHome}><Icon name="home" /></button>
+          <button className="icon-button" aria-label="Ouvrir un PDF local" title="Ouvrir un PDF sur cet appareil" disabled={!api || openingPdf} onClick={() => void openPdf()}><Icon name="file" /></button>
         </div>
         <form className="address" onSubmit={event => { event.preventDefault(); navigate(address) }}>
-          <Icon name="search" size={20} />
+          <Icon name={browser.localPdfName ? 'file' : 'search'} size={20} />
           <label className="sr-only" htmlFor="address">Adresse du site ou recherche</label>
-          <input id="address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Rechercher ou saisir une adresse" />
+          <input id="address" value={address} onChange={event => setAddress(event.target.value)} placeholder={browser.localPdfName ? `PDF local : ${browser.localPdfName} — Rechercher ou saisir une adresse` : 'Rechercher ou saisir une adresse'} />
           <button type="submit">Aller <span aria-hidden="true">→</span></button>
         </form>
         <div className="zoom-controls" aria-label="Zoom de la page">
           <button className="icon-button" aria-label="Réduire le zoom" disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => api.zoom(-1))}>−</button>
           <button className="icon-button" aria-label="Agrandir le zoom" disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => api.zoom(1))}>+</button>
         </div>
-        {page === 'browser' && <button className="secondary-button external-browser" disabled={!api || !browser.url} onClick={() => {
+        {page === 'browser' && <button className="secondary-button external-browser" disabled={!api || !normalizeUrl(browser.url)} onClick={() => {
           if (!api) return
           api.openExternalBrowser().catch(() => fail('Impossible d’ouvrir cette page dans votre navigateur habituel.'))
         }}>Utiliser mon navigateur habituel</button>}
       </div>
-      {api && <nav className="tabs-row" aria-label="Onglets Internet">
-        {browser.tabs.map(tab => <div className="web-tab" key={tab.id}>
-          <button className="tab-name" aria-current={page === 'browser' && browser.activeId === tab.id ? 'page' : undefined} title={tab.title} onClick={() => {
-            changePage('browser')
-            invoke(() => api.selectTab(tab.id))
-          }}>{tab.title}</button>
-          <button className="tab-close" aria-label={`Fermer ${tab.title}`} onClick={() => invoke(() => api.closeTab(tab.id))}>×</button>
-        </div>)}
-        <button className="tab-add" onClick={newTab} disabled={browser.tabs.length >= 20}>+ Nouvel onglet</button>
-        {page === 'browser' && browser.isLoading && <span className="load-status" role="status">Chargement…</span>}
-      </nav>}
+      <div className="topline">
+        <nav className="top-nav" aria-label="Navigation principale">
+          <button className={page === 'home' ? 'nav-active' : ''} onClick={goHome}><Icon name="home" size={19} /> Accueil</button>
+          <button className={page === 'favorites' ? 'nav-active' : ''} onClick={() => changePage('favorites')}><Icon name="star" size={19} /> Favoris</button>
+          <button className={page === 'activity' ? 'nav-active' : ''} onClick={() => { setActivity('downloads'); changePage('activity') }}>Téléchargements</button>
+          <button className={page === 'admin' ? 'nav-active' : ''} onClick={() => changePage('admin')}><Icon name="settings" size={19} /> Administration</button>
+        </nav>
+      </div>
     </header>
 
     {error && <div className="global-error" role="alert"><span>{error}</span><button aria-label="Fermer le message" onClick={() => setError('')}>×</button></div>}
+    {bookmarkNotice && <div className="bookmark-notice"><span role="status">{bookmarkNotice}</span><button className="icon-button" aria-label="Fermer la confirmation" onClick={() => setBookmarkNotice('')}>×</button></div>}
     {page === 'browser' && browser.error && !error && <p className="browser-error" role="alert">{browser.error}</p>}
     </div>
 
     {page !== 'browser' && <main className="main">
       {page === 'home' && <div className="home-page">
-        <div className="eyebrow"><span className="eyebrow-dot" /> BIENVENUE CHEZ VOUS</div>
-        <h1>Bonjour, que souhaitez-vous<br className="desktop-break" /> faire aujourd’hui&nbsp;?</h1>
-        <p className="lead">Naviguez sur Internet en toute simplicité, à votre rythme.</p>
-        {api && <FavoriteTiles api={api} onOpen={navigate} />}
-        <div className="home-grid">
-          <section className="home-card">
-            <div className="card-icon"><Icon name="globe" size={27} /></div>
-            <h2>Aller sur Internet</h2>
-            <p>Recherchez un sujet ou rendez-vous sur un site en utilisant la barre en haut de la page.</p>
-            <button className="text-button" onClick={() => document.getElementById('address')?.focus()}>Faire une recherche <span>→</span></button>
-          </section>
-          <section className="home-card">
-            <div className="card-icon amber"><Icon name="star" size={27} /></div>
-            <h2>Retrouver mes favoris</h2>
-            <p>Vos sites préférés sont réunis au même endroit, pour les retrouver facilement.</p>
-            <button className="text-button" onClick={() => changePage('favorites')}>Voir mes favoris <span>→</span></button>
-          </section>
+        <div className="home-intro">
+          <div className="eyebrow">BIENVENUE CHEZ VOUS</div>
+          <h1>Bonjour, où souhaitez-vous aller&nbsp;?</h1>
+          <p className="lead">Vos sites préférés, à portée de clic.</p>
+          <form className="home-search" onSubmit={event => { event.preventDefault(); navigate(homeSearch) }}>
+            <Icon name="search" size={25} />
+            <label className="sr-only" htmlFor="home-search">Rechercher sur Internet ou saisir une adresse</label>
+            <input id="home-search" value={homeSearch} onChange={event => setHomeSearch(event.target.value)} placeholder="Rechercher sur Internet ou saisir une adresse" />
+            <button type="submit">Rechercher</button>
+          </form>
         </div>
-        <div className="home-tip"><span className="tip-icon">✦</span><div><strong>Un navigateur pensé pour vous</strong><p>Une question ou un changement à faire&nbsp;? Rendez-vous dans Administration.</p></div></div>
+        {api && <div className="home-favorites">
+          <FrequentFavorites api={api} onOpen={navigate} refreshKey={bookmarkVersion} />
+          <FavoriteTiles api={api} onOpen={navigate} refreshKey={bookmarkVersion} hideEmpty />
+        </div>}
+        <div className="home-shortcuts">
+          <button className="secondary-button" onClick={() => changePage('favorites')}><Icon name="star" size={20} /> Tous mes favoris</button>
+          <button className="secondary-button" onClick={() => void openPdf()} disabled={!api || openingPdf}><Icon name="file" size={20} /> {openingPdf ? 'Ouverture…' : 'Ouvrir un PDF'}</button>
+          <button className="quiet-button" onClick={() => { setActivity('downloads'); changePage('activity') }}>Mes téléchargements <span aria-hidden="true">→</span></button>
+        </div>
+        <p className="home-pdf-note">Lisez les PDF en ligne en ouvrant leur adresse, ou choisissez un PDF sur cet appareil.</p>
       </div>}
 
-      {page === 'favorites' && <div className="content-page">
+      {page === 'favorites' && !wizard && <div className="content-page">
         <div className="breadcrumb">Accueil <Icon name="chevron" size={15} /> Favoris</div>
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> VOS LIENS PRÉFÉRÉS</div><h1>Mes favoris</h1><p className="lead">Retrouvez ici les sites que vous aimez consulter.</p></div><div className="illustration-icon"><Icon name="star" size={35} /></div></div>
-        <section className="panel favorites-panel">
-          <div className="panel-heading"><h2>Vos sites enregistrés</h2></div>
-          {bookmarkTree?.children.length ? <FavoriteLinks items={bookmarkTree.children} onOpen={navigate} /> : bookmarkTree ?
-            <div className="empty"><Icon name="star" size={28} /><p>Aucun favori pour le moment.</p><span>Vous pouvez importer vos favoris depuis Administration.</span><button className="secondary-button" onClick={() => { setAdminSection('favorites'); changePage('admin') }}>Aller à Administration</button></div>
-            : !error && <p role="status">Chargement des favoris…</p>}
+        <div className="bookmark-admin">
+        <section className="panel manage-panel">
+          <div className="import-feature"><div className="feature-icon"><Icon name="upload" size={26} /></div><div><h2>Importer des favoris</h2><p>Depuis un autre navigateur ou un fichier HTML, sans mot de passe.</p></div><button className="primary-button" onClick={startWizard} disabled={!api || busy}>Importer <span aria-hidden="true">→</span></button></div>
         </section>
+        {api ? <BookmarkManager api={api} onOpen={navigate} refreshKey={bookmarkVersion} onChange={() => setBookmarkVersion(version => version + 1)} />
+          : <p>La gestion des favoris est disponible dans l’application de bureau.</p>}
+        </div>
       </div>}
 
       {page === 'activity' && api && <div className="content-page">
-        <div className="page-heading"><div><h1>Mon activité</h1><p className="lead">Retrouvez vos téléchargements et les pages récemment visitées.</p></div></div>
+        <div className="page-heading"><div><h1>{activity === 'downloads' ? 'Mes téléchargements' : 'Mon historique'}</h1><p className="lead">Retrouvez vos téléchargements et les pages récemment visitées.</p></div></div>
         <nav className="activity-actions" aria-label="Rubriques d’activité">
           <button className={activity === 'downloads' ? 'primary-button' : 'secondary-button'} aria-pressed={activity === 'downloads'} onClick={() => setActivity('downloads')}>Téléchargements</button>
           <button className={activity === 'history' ? 'primary-button' : 'secondary-button'} aria-pressed={activity === 'history'} onClick={() => setActivity('history')}>Historique</button>
@@ -359,29 +386,26 @@ function App() {
             </form>
           </>}
         </section> : <>
-          <div className="breadcrumb"><button onClick={() => { setWizard(false); setError('') }} disabled={busy}>Administration</button><Icon name="chevron" size={15} /><span>{adminSections[adminSection]}</span>{wizard && <><Icon name="chevron" size={15} /><span>Importer</span></>}</div>
+          <div className="breadcrumb">Administration<Icon name="chevron" size={15} /><span>{adminSections[adminSection]}</span></div>
           <div className="admin-heading">
-            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPACE ADMINISTRATION</div><h1>{wizard ? 'Importer des favoris' : adminSections[adminSection]}</h1></div>
+            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPACE ADMINISTRATION</div><h1>{adminSections[adminSection]}</h1></div>
             <button className="lock-button" onClick={logout} disabled={busy}><Icon name="lock" size={18} /> Verrouiller</button>
           </div>
-          {!wizard && <nav className="activity-actions" aria-label="Rubriques d’administration">
+          <nav className="activity-actions" aria-label="Rubriques d’administration">
             {(Object.keys(adminSections) as AdminSection[]).map(section => <button key={section}
               className={adminSection === section ? 'primary-button' : 'secondary-button'} aria-pressed={adminSection === section}
               onClick={() => { setAdminSection(section); setError('') }} disabled={busy}>{adminSections[section]}</button>)}
-          </nav>}
-          {!wizard && api && (adminSection === 'downloads' ? <DownloadsPanel api={api} admin /> :
-            adminSection !== 'favorites' ? <div className="bookmark-admin">
+          </nav>
+          {api && <div className="bookmark-admin">
               {adminSection === 'security' && <AgentStatus api={api} />}
               <OperationsAdmin api={api} section={adminSection} />
-            </div> : <div className="bookmark-admin">
-            <section className="panel manage-panel">
-              <div className="panel-heading"><div><h2>Vos favoris, au même endroit</h2><p>Importez les favoris d’un autre navigateur ou d’un fichier.</p></div></div>
-              <div className="import-feature"><div className="feature-icon"><Icon name="upload" size={26} /></div><div><h3>Importer des favoris</h3><p>Choisissez leur provenance, vérifiez les dossiers puis confirmez l’importation.</p></div><button className="primary-button" onClick={startWizard} disabled={busy}>Importer <span aria-hidden="true">→</span></button></div>
-              <div className="reassurance"><Icon name="lock" size={19} /><span>Vos favoris restent sur cet appareil.</span></div>
-            </section>
-            <BookmarkManager api={api} onOpen={navigate} />
-          </div>)}
-          {wizard && <div className="wizard-layout">
+            </div>}
+        </>}
+      </div>}
+      {page === 'favorites' && wizard && <div className="content-page">
+          <div className="breadcrumb"><button onClick={() => { setWizard(false); setError('') }} disabled={busy}>Favoris</button><Icon name="chevron" size={15} /><span>Importer</span></div>
+          <div className="page-heading"><h1>Importer des favoris</h1></div>
+          <div className="wizard-layout">
             <aside className="steps-card" aria-label="Étapes de l’importation">
               <div className="side-label">IMPORTATION</div>
               {['Choisir la source', 'Vérifier les favoris', 'Confirmer'].map((label, index) => <div key={label} className={`step-item ${step === index + 1 ? 'current' : ''} ${step > index + 1 ? 'complete' : ''}`} aria-current={step === index + 1 ? 'step' : undefined}><span className="step-number">{step > index + 1 ? <Icon name="check" size={17} /> : index + 1}</span><span><strong>{label}</strong><small>Étape {index + 1} sur 3</small></span></div>)}
@@ -424,8 +448,7 @@ function App() {
                 <div className="wizard-footer"><button className="quiet-button" onClick={startWizard}>Importer une autre source</button><button className="primary-button" onClick={() => changePage('favorites')}>Voir mes favoris <span aria-hidden="true">→</span></button></div>
               </>}
             </section>
-          </div>}
-        </>}
+          </div>
       </div>}
     </main>}
     {page !== 'browser' && <footer className="footer"><span>Papa Browser</span><span>Un Internet plus simple, ensemble.</span></footer>}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BOOKMARK_ICONS, bookmarkWebAddress, DEFAULT_BOOKMARK_HOME_HEADING, isBookmarkIcon } from '../electron/bookmarks/management.js'
 import type {
-  AddBookmarkInput, BookmarkHome, BookmarkIcon, BookmarkPinInput, BookmarkTile, EditableBookmarkType,
+  AddBookmarkInput, BookmarkHome, BookmarkIcon, BookmarkPinInput, BookmarkTile, EditableBookmarkType, FrequentBookmark,
   ManagedBookmarkNode, ManagedFolder, ManagedLink, UpdateBookmarkInput,
 } from '../electron/bookmarks/management.js'
 import './BookmarkManager.css'
@@ -25,7 +25,7 @@ export interface BookmarkManagementApi {
 
 interface BookmarkViewProps {
   api: BookmarkManagementApi
-  onOpen: (url: string) => void
+  onOpen: (url: string, id: string) => void
   refreshKey?: number | string
 }
 
@@ -33,7 +33,7 @@ export interface BookmarkManagerProps extends BookmarkViewProps {
   onChange?: () => void
 }
 
-export type FavoriteTilesProps = Omit<BookmarkViewProps, 'api'> & { api: Pick<BookmarkManagementApi, 'getBookmarkHome'> }
+export type FavoriteTilesProps = Omit<BookmarkViewProps, 'api'> & { api: Pick<BookmarkManagementApi, 'getBookmarkHome'>; hideEmpty?: boolean }
 
 const kindLabels = { bookmark: 'Lien', folder: 'Dossier', category: 'Catégorie', separator: 'Séparateur' }
 const kindSymbols = { bookmark: '↗', folder: '▤', category: '◆', separator: '—' }
@@ -90,26 +90,48 @@ function TileIcon({ tile }: { tile: BookmarkTile }) {
   </span>
 }
 
-export function FavoriteTiles({ api, onOpen, refreshKey }: FavoriteTilesProps) {
-  const read = useCallback(() => api.getBookmarkHome(), [api])
-  const { data: home, loading, error, reload } = useBookmarkData(read, refreshKey)
-  const headingId = useId()
-  const tiles = home?.tiles.flatMap(tile => {
-    const address = bookmarkWebAddress(tile.url)
-    return address ? [{ tile, address }] : []
-  }) ?? []
-  return <section className="bm-favorites" aria-labelledby={headingId}>
-    <h2 id={headingId}>{home?.heading ?? DEFAULT_BOOKMARK_HOME_HEADING}</h2>
-    <LoadStatus loading={loading} error={error} reload={reload} />
-    {home && (tiles.length ? <ul className="bm-tile-grid">
-      {tiles.map(({ tile, address }) => <li key={tile.id}>
-        <button className="bm-tile" type="button" onClick={() => onOpen(address.href)}>
+function TileList({ tiles, onOpen }: { tiles: BookmarkTile[]; onOpen: BookmarkViewProps['onOpen'] }) {
+  return <ul className="bm-tile-grid">
+    {tiles.flatMap(tile => {
+      const address = bookmarkWebAddress(tile.url)
+      return address ? [<li key={tile.id}>
+        <button className="bm-tile" type="button" onClick={() => onOpen(address.href, tile.id)}>
           <TileIcon tile={tile} />
           <span className="bm-tile-text"><strong>{tileName(tile)}</strong><small>{address.hostname}</small></span>
           <span aria-hidden="true" className="bm-tile-arrow">↗</span>
         </button>
-      </li>)}
-    </ul> : <p className="bm-empty">Épinglez un lien depuis vos favoris pour le retrouver ici.</p>)}
+      </li>] : []
+    })}
+  </ul>
+}
+
+export function FrequentFavorites({ api, onOpen, refreshKey }: Omit<BookmarkViewProps, 'api'> & {
+  api: { getFrequentBookmarks(): Promise<FrequentBookmark[]> }
+}) {
+  const read = useCallback(() => api.getFrequentBookmarks(), [api])
+  const { data: tiles, loading, error, reload } = useBookmarkData(read, refreshKey)
+  const headingId = useId()
+  return <section className="bm-favorites frequent-favorites" aria-labelledby={headingId}>
+    <h2 id={headingId}>Vos favoris les plus utilisés</h2>
+    <p className="bm-muted">{tiles?.some(tile => tile.opens > 0)
+      ? 'Vos liens les plus ouverts, classés automatiquement sur cet appareil.'
+      : 'Ouvrez vos favoris : vos liens les plus utilisés apparaîtront en premier.'}</p>
+    <LoadStatus loading={loading} error={error} reload={reload} />
+    {tiles && (tiles.length ? <TileList tiles={tiles} onOpen={onOpen} />
+      : <p className="bm-empty">Aucun favori pour le moment. Ajoutez une page avec l’étoile d’un onglet ou importez vos liens depuis Favoris.</p>)}
+  </section>
+}
+
+export function FavoriteTiles({ api, onOpen, refreshKey, hideEmpty = false }: FavoriteTilesProps) {
+  const read = useCallback(() => api.getBookmarkHome(), [api])
+  const { data: home, loading, error, reload } = useBookmarkData(read, refreshKey)
+  const headingId = useId()
+  const tiles = home?.tiles.filter(tile => bookmarkWebAddress(tile.url)) ?? []
+  if (hideEmpty && home && !tiles.length && !error) return null
+  return <section className="bm-favorites" aria-labelledby={headingId}>
+    <h2 id={headingId}>{home?.heading ?? DEFAULT_BOOKMARK_HOME_HEADING}</h2>
+    <LoadStatus loading={loading} error={error} reload={reload} />
+    {home && (tiles.length ? <TileList tiles={tiles} onOpen={onOpen} /> : <p className="bm-empty">Épinglez un lien depuis vos favoris pour le retrouver ici.</p>)}
   </section>
 }
 
@@ -365,7 +387,7 @@ export function BookmarkManager({ api, onOpen, refreshKey, onChange }: BookmarkM
               {isFolder(node)
                 ? <button className="bm-open" type="button" onClick={() => setFolderId(node.id)}>{name}</button>
                 : address
-                  ? <button className="bm-open" type="button" onClick={() => onOpen(address.href)}>{name}</button>
+                  ? <button className="bm-open" type="button" onClick={() => onOpen(address.href, node.id)}>{name}</button>
                   : <strong>{name}</strong>}
               <small>{node.type === 'bookmark' ? node.url : isFolder(node) ? `${kindLabels[node.type]} · ${node.children.length}` : ''}</small>
             </div>

@@ -77,6 +77,76 @@ test('reorders same-parent siblings and moves a subtree into or out of an ordere
   assert.deepEqual(store.listManagedBookmarks().children.map(node => node.id), [group, folder, second]);
 });
 
+test('ranks the eight most-used bookmarks persistently while retaining pinned tile settings', t => {
+  const fixture = openStore(t, true);
+  const { store } = fixture;
+  assert.deepEqual(store.getFrequentBookmarks(), []);
+  const ids = Array.from({ length: 10 }, (_, index) => link(store, store.rootId, `site-${index}`));
+  assert.deepEqual(store.getFrequentBookmarks().map(tile => tile.id), ids.slice(0, 8));
+  assert.ok(store.getFrequentBookmarks().every(tile => tile.opens === 0));
+  assert.equal(store.useBookmark(ids[9]), 'https://example.test/site-9');
+  store.useBookmark(ids[9]);
+  store.useBookmark(ids[8]);
+  store.useBookmark(ids[0]);
+  store.setBookmarkPin(ids[9], { icon: 'music', label: 'Ma musique' });
+  const sql = new DatabaseSync(fixture.path);
+  try {
+    sql.prepare('UPDATE bookmark_usage SET last_opened_at = ? WHERE id = ?').run('2026-01-02T00:00:00.000Z', ids[8]);
+    sql.prepare('UPDATE bookmark_usage SET last_opened_at = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', ids[0]);
+  } finally { sql.close(); }
+  const persisted = fixture.reopen().getFrequentBookmarks();
+  assert.equal(persisted.length, 8);
+  assert.deepEqual(persisted.slice(0, 3).map(tile => [tile.id, tile.opens]), [[ids[9], 2], [ids[8], 1], [ids[0], 1]]);
+  assert.equal(persisted[0].icon, 'music');
+  assert.equal(persisted[0].label, 'Ma musique');
+});
+
+test('resets usage for changed URLs, cascades deleted favorites, and clears ranking without deleting links', t => {
+  const { store } = openStore(t);
+  const folder = store.addBookmark({ parentId: store.rootId, type: 'folder', name: 'Group' });
+  const id = link(store, folder, 'read');
+  store.useBookmark(id);
+  store.updateBookmark(id, { name: 'Read more' });
+  store.moveBookmark(id, store.rootId);
+  assert.equal(store.getFrequentBookmarks()[0].opens, 1);
+  store.updateBookmark(id, { url: 'https://example.test/new' });
+  assert.equal(store.getFrequentBookmarks()[0].opens, 0);
+  store.useBookmark(id);
+  store.clearBookmarkUsage();
+  assert.deepEqual(store.getFrequentBookmarks().map(tile => [tile.id, tile.opens]), [[id, 0]]);
+  store.useBookmark(id);
+  store.moveBookmark(id, folder);
+  store.deleteBookmark(folder);
+  assert.deepEqual(store.getFrequentBookmarks(), []);
+  assert.throws(() => store.useBookmark(id), /does not exist/);
+  const otherFolder = store.addBookmark({ parentId: store.rootId, type: 'folder', name: 'Other' });
+  assert.throws(() => store.useBookmark(otherFolder), /Only links/);
+});
+
+test('saves pages directly without duplicating existing bookmarks or changing their folders', t => {
+  const fixture = openStore(t, true);
+  const { store } = fixture;
+  const folder = store.addBookmark({ parentId: store.rootId, type: 'folder', name: 'Lecture' });
+  const existing = store.addBookmark({ parentId: folder, type: 'bookmark', name: 'Original', url: 'https://example.test/article#first' });
+  assert.deepEqual(store.savePage('New title', 'https://EXAMPLE.test:443/article#second'), { id: existing, created: false });
+  assert.deepEqual(children(store.listManagedBookmarks().children[0]), [
+    { type: 'bookmark', id: existing, name: 'Original', url: 'https://example.test/article#first' },
+  ]);
+  const saved = store.savePage('  Une page  ', 'https://new.test/page#section');
+  assert.equal(saved.created, true);
+  assert.deepEqual(store.savePage('Changed', 'https://new.test/page'), { id: saved.id, created: false });
+  const fallback = store.savePage('', 'https://untitled.test/');
+  const long = store.savePage('x'.repeat(300), 'https://long-title.test/');
+  for (const url of ['', 'about:blank', 'javascript:alert(1)', 'file:///test', 'https://user:password@example.test']) {
+    assert.throws(() => store.savePage('Invalid', url), /URL/);
+  }
+  assert.deepEqual(fixture.reopen().listManagedBookmarks().children.slice(1), [
+    { type: 'bookmark', id: saved.id, name: 'Une page', url: 'https://new.test/page#section' },
+    { type: 'bookmark', id: fallback.id, name: 'https://untitled.test/', url: 'https://untitled.test/' },
+    { type: 'bookmark', id: long.id, name: 'x'.repeat(256), url: 'https://long-title.test/' },
+  ]);
+});
+
 test('rejects cycles, root changes, invalid destinations, positions and unsafe bookmark fields', t => {
   const { store } = openStore(t);
   const root = store.rootId;

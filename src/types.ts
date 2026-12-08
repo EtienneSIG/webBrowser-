@@ -3,6 +3,7 @@ import type { Visit } from '../electron/history'
 import type { OperationsAPI } from '../electron/operations/model'
 import type { BookmarkManagementApi } from './BookmarkManager'
 import type { AgentStatus } from '../electron/windows-agent'
+import type { FrequentBookmark } from '../electron/bookmarks/management'
 
 export interface Item {
   id: string
@@ -45,16 +46,20 @@ export interface Bookmark {
 export interface BrowserState {
   url: string
   title: string
+  localPdfName?: string | null
   canGoBack: boolean
   canGoForward: boolean
   isLoading: boolean
   activeId: string
   error: string
-  tabs: { id: string; title: string }[]
+  tabs: { id: string; title: string; url: string }[]
 }
 
 export interface PapaAPI extends OperationsAPI, BookmarkManagementApi {
   navigate(input: string): void | Promise<void>
+  openBookmark(id: string): Promise<void>
+  openPdf(): Promise<boolean>
+  getFrequentBookmarks(): Promise<FrequentBookmark[]>
   back(): void | Promise<void>
   forward(): void | Promise<void>
   home(): void | Promise<void>
@@ -68,6 +73,7 @@ export interface PapaAPI extends OperationsAPI, BookmarkManagementApi {
   newTab(): Promise<void>
   selectTab(id: string): Promise<void>
   closeTab(id: string): Promise<void>
+  bookmarkTab(id: string): Promise<{ id: string; created: boolean }>
   onBrowserState(callback: (state: BrowserState) => void): () => void
   listHistory(): Promise<Visit[]>
   clearHistory(): Promise<void>

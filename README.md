@@ -18,18 +18,31 @@ Voir le [guide de démarrage et d'essai](docs/deployment.md).
 - Navigation HTTP(S), recherche Google, onglets, zoom, précédent/suivant,
   actualisation et arrêt du chargement. Le profil Chromium garde les sessions
   de sites localement.
-- Favoris classés par dossiers et catégories, modifiables depuis l'administration,
+- Barre de navigation inspirée de Chrome : onglets en haut et barre d'adresse
+  arrondie. L'étoile à côté du titre de chaque onglet ajoute sa page aux favoris,
+  même en arrière-plan, sans ouvrir l'administration. Une étoile pleine indique
+  une page déjà enregistrée ; un second clic ne crée pas de doublon.
+- Favoris classés par dossiers et catégories, modifiables depuis **Favoris** sans mot de passe,
   et tuiles épinglables sur l'accueil avec un titre et une icône personnalisables.
 - Historique local effaçable et téléchargements à enregistrer manuellement,
   avec progression, état et empreinte SHA-256 si disponible.
-- Administration protégée : téléchargements, sécurité, rapports hors ligne
+- Téléchargements accessibles directement depuis la barre de navigation, hors administration.
+- Lecture PDF intégrée via Chromium : adresses HTTP(S) et bouton **Ouvrir un PDF**
+  pour sélectionner un fichier local, affiché dans un nouvel onglet. Un serveur
+  qui impose un téléchargement conserve ce comportement ; ouvrez ensuite le PDF
+  enregistré avec ce bouton. La lecture native reste à valider sur la version
+  Electron distribuée et le poste Windows cible.
+- Accueil avec recherche et huit favoris classés par nombre d'ouvertures depuis
+  les favoris ou les tuiles. Sans utilisation préalable, les premiers favoris
+  enregistrés sont proposés. Les liens épinglés restent disponibles séparément.
+- Administration protégée : sécurité, rapports hors ligne
   (PDF, HTML, JSON) et configuration de la conservation. Les journaux sont
   conservés 30 jours par défaut, ou 180 jours pour les événements critiques.
 
 ## Importer des favoris
 
-Dans **Administration > Favoris > Importer**, créez ou saisissez le mot de
-passe local, choisissez un profil détecté ou un export HTML standard, vérifiez
+Dans **Favoris > Importer**, sans connexion à l'administration,
+choisissez un profil détecté ou un export HTML standard, vérifiez
 les dossiers et confirmez. L'import ajoute des éléments sans écraser les
 favoris existants. La détection recherche les profils et fichiers disponibles,
 pas les applications installées dans le registre Windows.
@@ -68,3 +81,8 @@ aucun audit Impeccable n'a été réalisé.
 
 Voir aussi [architecture](docs/architecture.md), [sécurité](docs/security.md).
 Tests d'unité : `npm test`.
+
+Le classement des favoris conserve uniquement un compteur et la date de dernière
+ouverture par favori, en local. Il compte les demandes d'ouverture, même si le
+site ne répond pas ; il n'est pas déduit de l'historique des sites visités.
+Effacer l'historique réinitialise aussi ce classement sans supprimer les favoris.

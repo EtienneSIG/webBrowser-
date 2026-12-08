@@ -13,10 +13,33 @@ entre plusieurs fonctions. Seules les données des favoris sont lues ; les
 copies temporaires sont supprimées après traitement normal ou erreur, mais un
 arrêt brutal peut les laisser sur disque. Elles ne sont pas transmises.
 
+Le lecteur PDF intégré utilise le moteur Chromium. Pour les fichiers locaux,
+seul le sélecteur natif ouvre un fichier `.pdf` ; son en-tête est contrôlé, mais
+ce contrôle n'est ni une analyse antivirus ni une validation complète du PDF.
+L'IPC n'accepte aucun chemin. Un protocole privé `papa-pdf:` diffuse seulement
+les documents sélectionnés, sous une adresse aléatoire valable jusqu'à la
+fermeture de leur onglet ou du navigateur. Les réponses ne sont pas exposées
+aux requêtes CORS des sites et ne transmettent pas de référent. Le protocole
+`file:` reste bloqué et l'isolation des vues n'est pas désactivée.
+Les chemins locaux ne sont pas ajoutés à l'historique, aux favoris Internet,
+aux rapports ou à l'agent. Le lecteur n'est pas un éditeur de PDF.
+
 Le mot de passe d'administration est dérivé avec scrypt et stocké localement ;
 il s'agit d'une protection d'interface, pas d'une protection contre une personne
 ayant accès au compte Windows ou aux fichiers locaux. Les protections d'accès
 du compte Windows restent indispensables.
+La gestion des favoris (ajout, modification, suppression, classement, tuiles
+d'accueil et import) et des téléchargements est accessible sans ce mot de passe,
+uniquement depuis l'interface locale. Les appels IPC restent validés et interdits
+aux pages Web. Pour l'ajout rapide par l'étoile, le processus principal lit
+lui-même l'adresse HTTP(S) et le titre de l'onglet. La sécurité, les rapports et
+la configuration de conservation restent protégés. Un favori conserve l'adresse complète de
+la page, paramètres et fragment compris, uniquement dans la base locale.
+L'accueil classe jusqu'à huit favoris à partir de compteurs locaux d'ouvertures
+et de leur dernière utilisation. Il ne conserve pas de nouvelle liste de
+navigation et ne transmet pas ces compteurs aux rapports ou à l'agent.
+Effacer l'historique réinitialise ces compteurs ; modifier l'adresse d'un favori
+réinitialise son utilisation et le supprimer efface le compteur associé.
 
 Les téléchargements sont enregistrés après le choix d'un emplacement ; le
 navigateur permet de retrouver le fichier, mais ne l'exécute pas. L'agent

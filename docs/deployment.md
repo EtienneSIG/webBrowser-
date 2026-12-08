@@ -14,15 +14,32 @@ ne pas contourner une politique Windows ou désactiver SmartScreen/Defender.
 
 1. Saisir une adresse, ouvrir un nouvel onglet et rechercher quelques mots.
    Vérifier précédent/suivant, zoom et fermeture de l'onglet.
-2. Dans **Administration**, créer le mot de passe local. Importer un profil
-   ou un fichier HTML, puis épingler un favori et revenir à l'accueil.
+   Cliquer sur l'étoile à côté du titre d'un onglet : elle devient pleine et
+   la page apparaît dans **Favoris**, sans connexion à l'administration.
+   Répéter le clic ne crée pas de doublon. L'étoile est désactivée sur un
+   onglet vide ; elle fonctionne aussi sur un onglet en arrière-plan.
+   Revenir à l'accueil : ouvrir plusieurs fois un favori depuis ses tuiles
+   ou depuis **Favoris**, puis vérifier qu'il remonte parmi les plus utilisés.
+   La grande barre de recherche accepte aussi une adresse complète.
+2. Dans **Favoris**, importer un profil ou un fichier HTML sans mot de passe,
+   puis épingler un favori et revenir à l'accueil.
 3. Télécharger un fichier inoffensif, par exemple un PDF. Le retrouver depuis
-   **Activité > Téléchargements**. Aucun fichier n'est exécuté automatiquement.
-4. Dans **Administration > Rapports**, exporter un PDF. Couper Internet et
+   **Téléchargements**. Aucun fichier n'est exécuté automatiquement.
+4. Dans **Administration**, créer le mot de passe local, puis dans **Rapports**,
+   exporter un PDF. Couper Internet et
    vérifier que les favoris, l'historique et l'administration restent accessibles.
 5. En option, démarrer l'[agent Windows](windows-agent.md), puis vérifier
    son état dans **Administration > Sécurité**. Ne pas créer de menace pour
    tester Defender et ne pas modifier les règles d'audit ou les permissions.
+6. Ouvrir l'adresse HTTP(S) d'un PDF affichable en ligne, puis choisir
+   **Ouvrir un PDF** sur l'accueil (ou l'icône de document dans la barre du
+   navigateur) et sélectionner un fichier `.pdf` local. Vérifier la lecture,
+   les pages et le zoom dans les deux cas, puis fermer l'onglet. Annuler le
+   sélecteur ne doit pas créer d'onglet. Un PDF local ne figure pas dans
+   l'historique et ne peut pas être enregistré comme favori Internet.
+   Si le serveur impose un téléchargement, enregistrer le PDF puis l'ouvrir
+   avec le sélecteur. Les PDF chiffrés, endommagés ou utilisant des fonctions
+   avancées doivent être vérifiés au cas par cas.
 
 ## Construction depuis les sources
 

@@ -15,7 +15,7 @@ function size(bytes: number) {
   return `${(bytes / 1024 ** 2).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`
 }
 
-export function DownloadsPanel({ api, admin = false }: { api: PapaAPI; admin?: boolean }) {
+export function DownloadsPanel({ api }: { api: PapaAPI }) {
   const [downloads, setDownloads] = useState<DownloadRecord[] | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -51,10 +51,10 @@ export function DownloadsPanel({ api, admin = false }: { api: PapaAPI; admin?: b
           {item.executable && <p className="file-note">Ce type de fichier peut exécuter du code. Ouvrez-le seulement si vous faites confiance à sa provenance.</p>}
           {item.watched && !item.executable && <p className="file-note">Archive : son contenu peut inclure des programmes.</p>}
           {item.watched && <p>Résultat antivirus : non disponible pour ce fichier.</p>}
-          {admin && <details><summary>Détails du fichier</summary>
+          <details><summary>Détails du fichier</summary>
             <p>Type : {item.mime || 'inconnu'} · Extension : {item.extension || 'aucune'}</p>
             <p>Empreinte SHA-256 : {item.sha256 ?? 'non disponible'}</p>
-          </details>}
+          </details>
         </div>
         {item.status === 'completed' && <button className="secondary-button" onClick={() => {
           setError('')
@@ -83,7 +83,7 @@ export function HistoryPanel({ api, navigate }: { api: PapaAPI; navigate: (url: 
     {visits === null && !error && <p role="status">Chargement…</p>}
     {visits?.length === 0 && <p>Aucune page dans l’historique.</p>}
     {visits && visits.length > 0 && (confirm ? <div className="notice">
-      <p>Effacer les pages enregistrées ? Vos favoris et connexions aux sites seront conservés.</p>
+      <p>Effacer les pages enregistrées ? Le classement des favoris de l’accueil sera aussi réinitialisé. Vos favoris et connexions aux sites seront conservés.</p>
       <div className="activity-actions">
         <button className="secondary-button" disabled={busy} onClick={() => setConfirm(false)}>Annuler</button>
         <button className="primary-button" disabled={busy} onClick={async () => {
