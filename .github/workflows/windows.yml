@@ -49,7 +49,7 @@ jobs:
           try {
             $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Papa Browser Test, O=Papa Browser Tests' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(1)
             Export-Certificate -Cert $certificate -FilePath $publicFile | Out-Null
-            certutil.exe -f -user -addstore Root $publicFile
+            certutil.exe -f -addstore Root $publicFile
             if ($LASTEXITCODE -ne 0) { throw 'Could not trust the temporary test certificate.' }
             $env:CSC_KEY_PASSWORD = [guid]::NewGuid().ToString()
             $password = ConvertTo-SecureString $env:CSC_KEY_PASSWORD -AsPlainText -Force
@@ -60,7 +60,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Test installer build failed.' }
           } finally {
             if ($certificate) {
-              Remove-Item "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\LocalMachine\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
               Remove-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
             }
             Remove-Item $publicFile, $privateFile -ErrorAction SilentlyContinue
