@@ -9,6 +9,8 @@ import { addressToUrl, isWebUrl } from '../electron/navigation.js';
 test('adresse libre, domaine et recherche sans protocole dangereux', () => {
   assert.equal(addressToUrl('exemple.fr/bonjour'), 'https://exemple.fr/bonjour');
   assert.equal(addressToUrl('exemple.fr:8080/bonjour'), 'https://exemple.fr:8080/bonjour');
+  assert.equal(addressToUrl('bücher.de'), 'https://xn--bcher-kva.de/');
+  assert.equal(addressToUrl('[::1]:8080'), 'https://[::1]:8080/');
   assert.equal(addressToUrl('http://example.org'), 'http://example.org/');
   assert.equal(addressToUrl('météo paris'), 'https://www.google.com/search?q=m%C3%A9t%C3%A9o%20paris');
   assert.throws(() => addressToUrl('javascript:alert(1)'));

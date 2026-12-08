@@ -1,0 +1,93 @@
+.operations-admin {
+  min-width: 0;
+  padding: clamp(16px, 3vw, 32px);
+}
+.operations-admin > header {
+  border-bottom: 1px solid #e3ebe5;
+  margin-bottom: 22px;
+  padding-bottom: 16px;
+}
+.operations-admin > header h2 { margin-bottom: 6px; }
+.operations-admin > header p { margin: 0; }
+.operations-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 18px;
+}
+.operations-fields label {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 158px;
+  min-width: 0;
+  font-weight: 700;
+  color: #2d5148;
+}
+.operations-fields input,
+.operations-fields select {
+  min-width: 0;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid #aabbaf;
+  background: #fff;
+  border-radius: 7px;
+  color: #23333b;
+  font-weight: 400;
+}
+.operations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 14px;
+}
+.operations-table { max-width: 100%; overflow-x: auto; }
+.operations-table:focus-visible,
+.operations-admin summary:focus-visible { outline: 3px solid #b76e25; outline-offset: 2px; }
+.operations-table table {
+  width: 100%;
+  min-width: 660px;
+  border-collapse: collapse;
+  text-align: left;
+}
+.operations-table :is(th, td) {
+  padding: 10px;
+  border-bottom: 1px solid #dfeae3;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.operations-table th { background: #edf5f0; color: #254d44; }
+.operations-table small,
+.operations-table details {
+  display: block;
+  margin-top: 4px;
+  color: #4f655e;
+}
+.operations-admin summary { cursor: pointer; }
+.operations-table dt { font-weight: 700; }
+.operations-table dd { margin: 0 0 4px; }
+.operations-risk {
+  display: inline-block;
+  border-radius: 12px;
+  padding: 3px 9px;
+  background: #edf4f6;
+  color: #285462;
+  font-weight: 700;
+}
+.operations-risk.attention { background: #fff1d7; color: #71450c; }
+.operations-risk.critical { background: #fde7e2; color: #8a2921; }
+.operations-admin .operations-error { color: #8a2921; }
+.operations-report h3 { margin: 20px 0 8px; }
+.operations-report-section { border-bottom: 1px solid #dfeae3; padding: 10px 0; }
+.operations-report-section > summary { font-weight: 700; color: #2b5148; }
+.operations-report-section > :not(summary) { margin-top: 10px; }
+.operations-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+.operations-metrics > div { padding: 10px; background: #edf5f0; border-radius: 8px; }
+.operations-metrics dd { margin: 4px 0 0; font-weight: 700; }
+.operations-retention { margin-bottom: 15px; }

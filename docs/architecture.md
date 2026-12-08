@@ -6,15 +6,15 @@ Le dépôt initial contenait uniquement un README. Il n'y avait donc ni applicat
 ni interface, ni dépendance, ni composant existant à réutiliser. Le skill
 Impeccable n'était pas disponible : aucun audit Impeccable n'a été réalisé.
 
-## Architecture cible
+## Architecture
 
 ```text
 Interface locale React ── preload limité ── processus principal Electron
                                               ├── WebContentsView isolée ── Web
-                                              ├── favoris et événements SQLite
+                                              ├── favoris, historique, téléchargements et événements SQLite
                                               ├── importateurs locaux
                                               └── rapports locaux
-Agent Windows indépendant ── collecte limitée ── stockage local
+Agent Windows indépendant ── événements JSON ── import local borné et dédoublonné
 ```
 
 Le rendu des sites est séparé de l'interface locale. Seul le processus principal
@@ -27,30 +27,25 @@ importateurs ; `src/` pour l'interface React ; `tests/` pour les tests locaux ;
 et `docs/` pour la documentation. Cette organisation pourra être étendue à
 un agent Windows indépendant sans donner aux pages Web accès à ses données.
 
-## Modèle cible
+## Modèle des données
 
 Les favoris forment un arbre ordonné de dossiers, liens et séparateurs ; les
-liens conservent leur nom, URL et métadonnées disponibles. Les événements
-devraient avoir un identifiant unique, une date UTC, un type, une source, une
-description, un niveau et un état. Les index par date et type, les transactions,
-la purge (30 jours, 180 jours pour les événements critiques) et une limite de
-stockage devront être vérifiés avant de considérer la journalisation opérationnelle.
+liens conservent leur nom, URL et métadonnées disponibles. Les favoris et les
+tuiles sont séparés : réordonner une tuile ne modifie pas l'arbre importé.
 
-## Plan et risques
+Les événements SQLite ont un identifiant unique, une date UTC, un type, une
+source, une description, un niveau et un état. Ils sont indexés par date et type.
+La purge est transactionnelle et applique la limite de stockage en préservant
+en priorité les événements critiques. Par défaut, la durée est de 30 jours,
+ou 180 jours pour les événements critiques. Les recommandations des rapports
+sont reliées à des identifiants d'événements ; l'historique de navigation
+réside dans une base distincte et n'est pas consultable depuis le module de rapports.
 
-1. Construire le socle isolé et l'importation des favoris.
-2. Compléter la navigation et les fonctions de gestion des favoris.
-3. Ajouter administration, événements, conservation et rapports hors ligne.
-4. Implémenter et tester l'agent Windows et son canal local sécurisé.
-5. Valider sur Windows 11 les sessions, téléchargements, Defender, l'arrêt brutal,
-   les performances, l'accessibilité et les sites représentatifs.
-6. Préparer distribution signée et mises à jour vérifiées avec retour arrière.
+## Risques et validation restante
 
-Le présent socle ne doit pas être considéré comme un navigateur prêt à être
-déployé. Les fonctions absentes et les vérifications en attente sont recensées
-dans le README. Les formats internes des navigateurs peuvent évoluer et les
-fichiers actifs peuvent être verrouillés ou changer pendant leur lecture.
-La disponibilité réelle de .NET 10 sur Windows, les capacités Electron de
-gestion des identifiants, les politiques de cookies, et les garanties de
-distribution et de mise à jour nécessitent une validation dédiée ; aucun
-gestionnaire de mots de passe ni agent n'est supposé fonctionner par défaut.
+Les formats internes des navigateurs sources peuvent évoluer et les fichiers
+actifs peuvent être verrouillés. La disponibilité des journaux Windows dépend
+des règles et permissions du poste. Tester le poste cible, notamment les
+sites représentatifs, les droits de collecte, l'arrêt brutal et l'accessibilité.
+Une distribution grand public nécessite encore la signature des binaires,
+une chaîne de mise à jour avec vérification et une stratégie de retour arrière.

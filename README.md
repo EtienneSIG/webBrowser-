@@ -1,15 +1,30 @@
 # Papa Browser
 
-Socle expérimental d'un navigateur de bureau local basé sur Electron, React et
-TypeScript. **Ce projet n'est pas prêt pour une utilisation quotidienne ou un
-déploiement auprès d'un utilisateur vulnérable.**
+Navigateur de bureau local basé sur Electron et Chromium. La version **0.2.0**
+est destinée à l'essai sur Windows 11 x64, pas encore au déploiement quotidien.
 
-## Démarrage
+## Essayer sur Windows 11
 
-Avec Node.js 22.13 ou supérieur : `npm ci`, `npm run build`, puis `npm start`.
-Les dépendances sont téléchargées à l'installation ; l'interface et l'import
-de favoris n'ont pas besoin de serveur. L'ouverture de sites nécessite Internet.
-Voir [installation et distribution](docs/deployment.md).
+Téléchargez l'archive `PapaBrowser-Windows-x64` depuis GitHub, extrayez-la
+entièrement, puis ouvrez `PapaBrowser.exe`. L'application et l'agent fourni
+ne nécessitent pas Node.js ni .NET préinstallés. L'agent est facultatif et
+reste arrêté tant que vous ne l'activez pas. L'archive est **non signée** :
+ne désactivez pas les protections de Windows si votre poste la bloque.
+
+Voir le [guide de démarrage et d'essai](docs/deployment.md).
+
+## Fonctionnalités
+
+- Navigation HTTP(S), recherche Google, onglets, zoom, précédent/suivant,
+  actualisation et arrêt du chargement. Le profil Chromium garde les sessions
+  de sites localement.
+- Favoris classés par dossiers et catégories, modifiables depuis l'administration,
+  et tuiles épinglables sur l'accueil avec un titre et une icône personnalisables.
+- Historique local effaçable et téléchargements à enregistrer manuellement,
+  avec progression, état et empreinte SHA-256 si disponible.
+- Administration protégée : téléchargements, sécurité, rapports hors ligne
+  (PDF, HTML, JSON) et configuration de la conservation. Les journaux sont
+  conservés 30 jours par défaut, ou 180 jours pour les événements critiques.
 
 ## Importer des favoris
 
@@ -23,30 +38,28 @@ Les trois choix permettent d'ignorer tous les doublons, d'ignorer seulement
 les adresses déjà enregistrées, ou de tout importer. La comparaison normalise
 les URL et ignore leur fragment (`#...`) : deux ancres d'une même page sont
 donc considérées comme des doublons. Les URL non HTTP(S) et celles contenant
-des identifiants sont refusées. Les métadonnées et séparateurs disponibles
-sont conservés dans la base, même si la vue des favoris reste une liste simple.
+des identifiants sont refusées. Les dossiers, séparateurs, l'ordre et les
+métadonnées disponibles sont conservés.
 
 Les fichiers et bases sources sont limités à 64 Mio chacun. Pour Firefox,
 fermez le navigateur avant l'import afin d'obtenir une copie cohérente. Les
 formats et profils réels doivent encore être vérifiés sur Windows 11.
 
-## Périmètre et limites
+## Limites connues
 
-Ce socle vise l'ouverture libre d'adresses HTTP(S), la recherche Google,
-l'isolation des pages, une administration protégée localement et l'import
-local de favoris. Les profils source ne sont pas modifiés et seuls les liens
-HTTP(S) peuvent être importés.
+La publication ne fournit ni installateur signé, ni mises à jour automatiques,
+ni gestionnaire de mots de passe/autofill, ni gestion d'extensions. Les
+fenêtres surgissantes et demandes de permissions sont refusées ; certains
+sites d'authentification peuvent en avoir besoin. La compatibilité des sites
+bancaires, administratifs et de streaming protégés n'est pas certifiée.
 
-Il ne fournit pas encore d'onglets, de gestion complète des favoris, d'historique,
-de téléchargement, de gestionnaire de mots de passe, d'agent Windows, de
-collecte de sécurité, de purge, de rapports, d'installateur signé ni de mises
-à jour. Les téléchargements, permissions et fenêtres surgissantes sont refusés,
-ce qui peut empêcher certains sites de fonctionner. La compatibilité des sites,
-des sessions, de l'autofill et de Windows 11 n'est pas garantie.
+L'[agent Windows](docs/windows-agent.md) collecte les signaux réellement
+disponibles : Defender, certaines installations MSI et, sous conditions,
+des exécutions liées à des téléchargements. Une collecte vide ne prouve pas
+que le PC est sain. Le résultat antivirus **par fichier** n'est pas déduit
+des alertes générales. La collecte réelle et la tâche planifiée doivent
+être vérifiées sur le poste cible. Le skill Impeccable était indisponible :
+aucun audit Impeccable n'a été réalisé.
 
-Le skill Impeccable était indisponible : les audits demandés n'ont pas pu être
-réalisés. Les choix d'interface cherchent néanmoins une lecture confortable,
-des contrôles explicites et une navigation au clavier.
-
-Consulter [l'architecture et le plan](docs/architecture.md) et
-[les limites de sécurité](docs/security.md). Tests automatisés : `npm test`.
+Voir aussi [architecture](docs/architecture.md), [sécurité](docs/security.md).
+Tests d'unité : `npm test`.

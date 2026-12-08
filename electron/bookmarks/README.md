@@ -41,4 +41,22 @@ The adapter **must** roll back all writes when `operation` throws and provide tr
 
 Import `SQLiteBookmarkStore` from `./bookmarks/store.js`. `new SQLiteBookmarkStore(path: string)` opens or creates a persistent database; `:memory:` is supported. It implements `BookmarkStore` above and exposes `readonly rootId: string` (`'root'`), `listBookmarks(): Folder`, and `close(): void`. `listBookmarks()` returns the full ordered hierarchy with persistent IDs and metadata; `listUrls()` returns all stored bookmark URLs. Creation methods append to the given folder; a missing or non-folder parent throws. The schema stores folders, bookmarks and separators together in sibling order.
 
-`transaction<T>(operation: () => T): T` uses `BEGIN IMMEDIATE`, `COMMIT`, and `ROLLBACK`. Callbacks must be synchronous; nested transactions are rejected. Close the store when finished. Do not pass an untrusted source-profile path as the destination database path. No UI, IPC handlers, browser decryption, or network access is included.
+`transaction<T>(operation: () => T): T` uses `BEGIN IMMEDIATE`, `COMMIT`, and `ROLLBACK`. Callbacks must be synchronous; nested transactions are rejected. Close the store when finished. Do not pass an untrusted source-profile path as the destination database path.
+
+## Local management and home shortcuts
+
+Management extends the existing database with category markers, ordered home pins and settings. Existing folders, bookmarks, positions and import metadata are retained. Categories behave like folders for nesting and imports, but are distinguished in the management tree. The management tree excludes source metadata.
+
+| `SQLiteBookmarkStore` method | Behavior |
+| --- | --- |
+| `listManagedBookmarks(): ManagedFolder` | Returns the ordered tree, including separators and distinct `category` nodes. |
+| `addBookmark({ parentId, type, name, url? }): string` | Appends a `bookmark`, `folder` or `category` and returns its ID. Only links have URLs, and must use HTTP(S) without credentials. |
+| `updateBookmark(id, { name?, url? }): void` | Updates only supplied fields, leaving import metadata unchanged. |
+| `moveBookmark(id, parentId, index?): void` | Moves to the zero-based index after removing the item from its old position; omit the index to append. Cycles are rejected. |
+| `deleteBookmark(id): void` | Deletes the item and any descendants and removes their home pins in the same transaction. Ask for confirmation in the UI. |
+| `getBookmarkHome(): BookmarkHome` | Returns `{ heading, tiles }`; tiles have `id`, `name`, `url`, `icon` and nullable `label`. |
+| `setBookmarkPin(id, { icon?, label? } \| null): void` | Appends a link to Home or updates its supplied tile fields. Use `null` to unpin, `label: null` to show the bookmark's name, or `icon: 'auto'` for its initial. |
+| `moveBookmarkPin(id, index): void` | Reorders an existing pin by zero-based index, independently of the tree. |
+| `setBookmarkHomeHeading(heading): void` | Saves a heading; a blank value restores the default. |
+
+`src/BookmarkManager.tsx` exports `BookmarkManager`, `FavoriteTiles` and the Promise-returning `BookmarkManagementApi`. Map the methods above to dedicated, validated IPC handlers and keep the store in the main process. Use the manager in the authorized administration interface, and expose only the home read for `FavoriteTiles`. Both components accept `api`, `onOpen(url)` and an optional `refreshKey`; change the key after imports or external edits. `BookmarkManager` also calls `onChange()` after a successful mutation so the parent can refresh other views. The tiles use local symbols or initials and never request favicons.

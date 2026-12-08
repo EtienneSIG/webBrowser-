@@ -18,5 +18,12 @@ il s'agit d'une protection d'interface, pas d'une protection contre une personne
 ayant accès au compte Windows ou aux fichiers locaux. Les protections d'accès
 du compte Windows restent indispensables.
 
-Ce socle n'a pas fait l'objet d'un audit de sécurité indépendant et ne fournit
-pas de système de surveillance, d'antivirus ou de mise à jour sécurisée.
+Les téléchargements sont enregistrés après le choix d'un emplacement ; le
+navigateur permet de retrouver le fichier, mais ne l'exécute pas. L'agent
+facultatif ne remplace pas l'antivirus : il lit les événements disponibles
+et transmet à l'application uniquement les types allowlistés. Pour rapprocher
+une exécution d'un téléchargement récent, il reçoit un condensat du chemin de
+destination, pas l'URL, les cookies, l'historique ni le contenu du fichier.
+
+Cette version n'a pas fait l'objet d'un audit de sécurité indépendant et ne
+fournit pas encore de mise à jour automatique ou de signature de distribution.

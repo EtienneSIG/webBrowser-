@@ -1,12 +1,13 @@
 {
   "name": "papa-browser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && tsc -p tsconfig.electron.json",
     "start": "electron .",
+    "package:windows": "npm run build && node scripts/package-windows.mjs",
     "test": "tsx --test tests/*.test.ts"
   },
   "main": "dist-electron/main.js",
@@ -16,6 +17,7 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

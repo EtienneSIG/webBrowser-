@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,12 +16,23 @@ writeFileSync(path.join(profile, 'Bookmarks'), JSON.stringify({
     { type: 'url', name: 'Café', url: 'https://example.test/' }
   ] } }
 }));
-const electron = createRequire(import.meta.url)('electron');
-const server = createServer((_req, res) => { res.end('<!doctype html><title>Test</title><p>Page locale</p>'); });
+const packaged = process.env.PAPA_SMOKE_EXECUTABLE;
+const electron = packaged || createRequire(import.meta.url)('electron');
+let secondTabHasSession = false;
+const server = createServer((req, res) => {
+  if (req.url === '/redirect') {
+    res.writeHead(302, { Location: '/account?code=secret' }).end();
+    return;
+  }
+  if (req.url === '/account?code=secret') secondTabHasSession = req.headers.cookie?.includes('papa-session=fixture') ?? false;
+  if (req.url === '/') res.setHeader('Set-Cookie', 'papa-session=fixture; Path=/; HttpOnly; SameSite=Lax');
+  res.end('<!doctype html><title>Test local</title><p>Page locale</p>');
+});
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = server.address();
 assert.ok(address && typeof address !== 'string');
-const processArgs = ['.', `--user-data-dir=${path.join(dir, 'user')}`, '--remote-debugging-port=0'];
+const userData = path.join(dir, 'user');
+const processArgs = [...(packaged ? [] : ['.']), `--user-data-dir=${userData}`, '--remote-debugging-port=0', '--enable-logging=stderr'];
 if (typeof process.getuid === 'function' && process.getuid() === 0) processArgs.push('--no-sandbox');
 const child = spawn(electron, processArgs, {
   env: { ...process.env, LOCALAPPDATA: path.join(dir, 'local'), APPDATA: path.join(dir, 'roaming') },
@@ -41,7 +52,12 @@ const waitFor = async (fn, message) => {
 };
 let socket;
 try {
-  const port = await waitFor(() => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(logs)?.[1], 'DevTools unavailable');
+  const port = await waitFor(() => {
+    const logged = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(logs)?.[1];
+    if (logged) return logged;
+    try { return /^\d+/.exec(readFileSync(path.join(userData, 'DevToolsActivePort'), 'utf8'))?.[0]; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }, 'DevTools unavailable');
   const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = await waitFor(async () => (await targets()).find(item => item.url.startsWith('file:')), 'Interface unavailable');
   socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -113,9 +129,28 @@ try {
   await waitFor(() => hasText('Importation terminée'), 'Second result unavailable');
   assert.equal((await evaluate('window.papa.listBookmarks()')).length, 1);
   assert.equal(await evaluate("document.querySelectorAll('.result-grid strong')[2].textContent"), '1');
+  await evaluate(`(async () => {
+    const added = await window.papa.addBookmark({parentId:'root', type:'bookmark', name:'Information', url:'https://info.example/'});
+    await window.papa.setBookmarkPin(added, {icon:'star', label:'Mon lien'});
+    await window.papa.setBookmarkHomeHeading('La page de Papa');
+  })()`);
+  assert.equal(await evaluate('window.papa.getBookmarkHome().then(h => h.tiles[0].label)'), 'Mon lien');
+  const report = await evaluate('window.papa.createReport()');
+  assert.equal(report.timeline.length, 1);
+  assert.equal(report.timeline[0].type, 'browser-change.home');
+  assert.ok(!JSON.stringify(report).includes('info.example'));
+  await evaluate("document.querySelector('.breadcrumb button').click()");
+  await waitFor(() => evaluate("!!document.querySelector('nav[aria-label=\"Rubriques d’administration\"]')"), 'Administration navigation unavailable');
+  await click('Sécurité');
+  await waitFor(() => hasText('Agent Windows'), 'Security screen unavailable');
+  await click('Rapports');
+  await waitFor(() => hasText('Exporter en PDF'), 'Report screen unavailable');
+  assert.equal(await evaluate("document.querySelector('input[name=\"from\"]').max"), '9999-12-31');
   await click('Verrouiller');
   assert.equal(await evaluate("(async () => { try { await window.papa.profiles(); return false } catch { return true } })()"), true);
-  await evaluate(`window.papa.navigate('http://127.0.0.1:${address.port}/')`);
+  assert.equal(await evaluate("(async () => { try { await window.papa.createReport(); return false } catch { return true } })()"), true);
+  const url = `http://127.0.0.1:${address.port}`;
+  await evaluate(`window.papa.navigate('${url}/')`);
   const webTarget = await waitFor(async () => (await targets()).find(item => item.url === `http://127.0.0.1:${address.port}/`), 'Web view unavailable');
   assert.ok(webTarget);
   const webSocket = new WebSocket(webTarget.webSocketDebuggerUrl);
@@ -133,7 +168,28 @@ try {
   });
   webSocket.close();
   assert.deepEqual(isolation, { node: 'undefined', admin: 'undefined' });
-  console.log('Electron smoke: interface, authentication, import, persistence and local navigation OK');
+  const first = await evaluate('window.papa.browserState()');
+  await click('+ Nouvel onglet');
+  await waitFor(async () => (await evaluate('window.papa.browserState()')).tabs.length === 2, 'Second tab unavailable');
+  await evaluate(`window.papa.navigate('${url}/redirect')`);
+  const second = await evaluate('window.papa.browserState()');
+  assert.equal(second.url, `${url}/account?code=secret`);
+  assert.equal(secondTabHasSession, true);
+  await evaluate(`window.papa.selectTab('${first.activeId}')`);
+  assert.equal((await evaluate('window.papa.browserState()')).url, `${url}/`);
+  await evaluate(`window.papa.closeTab('${second.activeId}')`);
+  assert.equal((await evaluate('window.papa.browserState()')).tabs.length, 1);
+  const history = await evaluate('window.papa.listHistory()');
+  assert.ok(history.some(visit => visit.url === `${url}/account`));
+  assert.ok(history.every(visit => !visit.url.includes('secret')));
+  await click('Activité');
+  await click('Historique');
+  await waitFor(() => hasText('Effacer l’historique'), 'History unavailable');
+  await click('Effacer l’historique');
+  await click('Confirmer l’effacement');
+  await waitFor(() => hasText('Aucune page dans l’historique.'), 'History was not cleared');
+  assert.deepEqual(await evaluate('window.papa.listHistory()'), []);
+  console.log('Electron smoke: authentification, import, isolation, onglets, session, redirection et historique OK');
 } finally {
   socket?.close();
   if (child.exitCode === null) {
@@ -141,5 +197,5 @@ try {
     await new Promise(resolve => child.once('exit', resolve));
   }
   server.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

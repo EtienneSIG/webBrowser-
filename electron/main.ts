@@ -1,19 +1,35 @@
-import { app, BrowserWindow, dialog, ipcMain, session, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AdminAuth } from './admin.js';
-import { addressToUrl, isWebUrl } from './navigation.js';
+import { BrowserTabs } from './browser.js';
+import { Downloads } from './downloads.js';
+import { History } from './history.js';
+import { renderReportPdf } from './report-export.js';
+import { writeLocalFile } from './local-file.js';
+import { WindowsAgent, type AgentStatus } from './windows-agent.js';
 import { discoverProfiles, importBookmarks, previewImport, readBookmarkHtml, readProfile } from './bookmarks/index.js';
 import type { BookmarkNode, DuplicateStrategy, Folder, Profile } from './bookmarks/index.js';
 import { SQLiteBookmarkStore } from './bookmarks/store.js';
+import { isBookmarkIcon } from './bookmarks/management.js';
+import { OperationsStore, reportHtml, reportJson } from './operations/index.js';
+import type { EventQuery, ReportQuery, RetentionSettings } from './operations/model.js';
+import { cleanRetention, eventRisk, eventType, integer, object, queryPeriod } from './operations/validation.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let window: BrowserWindow;
-let view: WebContentsView;
+let browser: BrowserTabs;
 let auth: AdminAuth;
 let store: SQLiteBookmarkStore;
-let visible = false;
+let downloads: Downloads;
+let history: History;
+let operations: OperationsStore;
+let pruneTimer: ReturnType<typeof setInterval>;
+let agentTimer: ReturnType<typeof setInterval> | undefined;
+let agent: WindowsAgent | undefined;
+let agentStatus: AgentStatus = { state: 'unsupported', lastSeen: null };
 let profiles = new Map<string, Profile>();
 let pending: { tree: Folder; source: string; profile: string } | null = null;
 
@@ -21,26 +37,6 @@ const browserNames: Record<Profile['browser'], string> = {
   chrome: 'Google Chrome', edge: 'Microsoft Edge', firefox: 'Mozilla Firefox',
   brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX'
 };
-
-function emitState() {
-  if (!window || window.isDestroyed()) return;
-  const contents = view.webContents;
-  window.webContents.send('browser:state', {
-    url: contents.getURL(),
-    title: contents.getTitle(),
-    isLoading: contents.isLoading(),
-    canGoBack: contents.navigationHistory.canGoBack(),
-    canGoForward: contents.navigationHistory.canGoForward()
-  });
-}
-
-function resizeView() {
-  if (!window || !view || window.isDestroyed()) return;
-  const [width, height] = window.getContentSize();
-  view.setBounds(visible
-    ? { x: 0, y: Math.min(220, height), width, height: Math.max(0, height - 220) }
-    : { x: 0, y: 0, width: 0, height: 0 });
-}
 
 function requireSender(event: Electron.IpcMainInvokeEvent) {
   if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) {
@@ -56,36 +52,55 @@ function handle(channel: string, handler: (...args: unknown[]) => unknown) {
 }
 
 function registerBrowserHandlers() {
-  handle('browser:navigate', async (input) => {
+  handle('browser:navigate', (input) => {
     if (typeof input !== 'string') throw new Error('Adresse invalide.');
-    const url = addressToUrl(input);
-    visible = true;
-    resizeView();
-    await view.webContents.loadURL(url);
+    return browser.navigate(input);
   });
   handle('browser:back', () => {
-    if (view.webContents.navigationHistory.canGoBack()) view.webContents.navigationHistory.goBack();
+    if (browser.contents.navigationHistory.canGoBack()) browser.contents.navigationHistory.goBack();
   });
   handle('browser:forward', () => {
-    if (view.webContents.navigationHistory.canGoForward()) view.webContents.navigationHistory.goForward();
+    if (browser.contents.navigationHistory.canGoForward()) browser.contents.navigationHistory.goForward();
   });
-  handle('browser:home', () => { visible = false; resizeView(); });
-  handle('browser:reload', () => view.webContents.reload());
-  handle('browser:stop', () => view.webContents.stop());
+  handle('browser:home', () => browser.show(false));
+  handle('browser:reload', () => browser.contents.reload());
+  handle('browser:stop', () => browser.contents.stop());
   handle('browser:zoom', (delta) => {
     if (typeof delta !== 'number' || ![-1, 1].includes(delta)) throw new Error('Zoom invalide.');
-    const level = view.webContents.getZoomLevel();
-    view.webContents.setZoomLevel(Math.max(-3, Math.min(3, level + delta)));
+    const level = browser.contents.getZoomLevel();
+    browser.contents.setZoomLevel(Math.max(-3, Math.min(3, level + delta)));
   });
   handle('browser:show', (value) => {
     if (typeof value !== 'boolean') throw new Error('Affichage invalide.');
-    visible = value;
-    resizeView();
+    browser.show(value);
+  });
+  handle('browser:inset', value => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 800) {
+      throw new Error('Dimensions invalides.');
+    }
+    browser.setInset(value);
+  });
+  handle('browser:state', () => browser.state());
+  handle('browser:new-tab', () => browser.newTab());
+  handle('browser:select-tab', id => browser.select(assertId(id)));
+  handle('browser:close-tab', id => browser.close(assertId(id)));
+  handle('history:list', () => history.list());
+  handle('history:clear', () => history.clear());
+  handle('downloads:list', () => downloads.list());
+  handle('downloads:reveal', id => {
+    const file = downloads.revealPath(assertId(id));
+    if (!lstatSync(file).isFile()) throw new Error('Ce fichier n’est plus disponible.');
+    shell.showItemInFolder(file);
   });
   handle('admin:status', () => auth.status());
   handle('admin:setup', (password) => auth.setup(password));
   handle('admin:login', (password) => auth.login(password));
   handle('admin:logout', () => { auth.logout(); profiles.clear(); pending = null; });
+}
+
+function assertId(id: unknown): string {
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id)) throw new Error('Identifiant invalide.');
+  return id;
 }
 
 function folderIds(folder: Folder): string[] {
@@ -166,11 +181,151 @@ function registerBookmarkHandlers() {
     collect(store.listBookmarks());
     return links;
   });
+  handle('bookmarks:tree', () => store.listManagedBookmarks());
+  handle('bookmarks:get-home', () => store.getBookmarkHome());
+  handle('bookmarks:add', input => {
+    auth.require();
+    const { parentId, type, name, url } = object(input);
+    if ((type !== 'bookmark' && type !== 'folder' && type !== 'category') ||
+        typeof name !== 'string' || (url !== undefined && typeof url !== 'string')) throw new Error('Favori invalide.');
+    return store.addBookmark({ parentId: folderId(parentId), type, name, url });
+  });
+  handle('bookmarks:update', (id, input) => {
+    auth.require();
+    const { name, url } = object(input);
+    if ((name !== undefined && typeof name !== 'string') || (url !== undefined && typeof url !== 'string')) {
+      throw new Error('Favori invalide.');
+    }
+    store.updateBookmark(assertId(id), { name, url });
+  });
+  handle('bookmarks:move', (id, parentId, index) => {
+    auth.require();
+    const target = index === undefined ? undefined : integer(index, 0, Number.MAX_SAFE_INTEGER, 'Position invalide.');
+    store.moveBookmark(assertId(id), folderId(parentId), target);
+  });
+  handle('bookmarks:delete', id => { auth.require(); store.deleteBookmark(assertId(id)); });
+  handle('bookmarks:pin', (id, input) => {
+    auth.require();
+    if (input === null) { store.setBookmarkPin(assertId(id), null); return; }
+    const { icon, label } = object(input);
+    if ((icon !== undefined && !isBookmarkIcon(icon)) ||
+        (label !== undefined && label !== null && typeof label !== 'string')) throw new Error('Tuile invalide.');
+    store.setBookmarkPin(assertId(id), { icon, label });
+  });
+  handle('bookmarks:move-pin', (id, index) => {
+    auth.require();
+    store.moveBookmarkPin(assertId(id), integer(index, 0, Number.MAX_SAFE_INTEGER, 'Position invalide.'));
+  });
+  handle('bookmarks:home-heading', heading => {
+    auth.require();
+    if (typeof heading !== 'string') throw new Error('Titre invalide.');
+    if (store.getBookmarkHome().heading === heading.trim()) return;
+    store.setBookmarkHomeHeading(heading);
+    operations.recordEvent({
+      id: randomUUID(), at: new Date().toISOString(), type: 'browser-change.home',
+      description: 'Le titre des favoris de la page d’accueil a été modifié.',
+      source: 'Papa Browser', risk: 'information', status: 'completed',
+    });
+  });
+}
+
+function folderId(id: unknown) { return id === 'root' ? id : assertId(id); }
+
+function defaultReportPeriod(): ReportQuery {
+  const end = new Date();
+  return { from: new Date(end.getTime() - 30 * 86_400_000).toISOString(), to: end.toISOString() };
+}
+
+function reportPeriod(input: unknown): ReportQuery {
+  const period = input === undefined ? {} : queryPeriod(object(input));
+  return period.from || period.to ? period : defaultReportPeriod();
+}
+
+function registerOperationsHandlers() {
+  handle('operations:agent', () => { auth.require(); return agentStatus; });
+  handle('operations:events', input => {
+    auth.require();
+    const fields = input === undefined ? {} : object(input);
+    const query: EventQuery = queryPeriod(fields);
+    if (fields.type !== undefined) query.type = eventType(fields.type);
+    if (fields.risk !== undefined) query.risk = eventRisk(fields.risk);
+    if (fields.limit !== undefined) query.limit = integer(fields.limit, 1, 500, 'Taille de page invalide.');
+    if (fields.offset !== undefined) query.offset = integer(fields.offset, 0, Number.MAX_SAFE_INTEGER, 'Position invalide.');
+    return operations.listEvents(query);
+  });
+  handle('operations:report', input => {
+    auth.require();
+    return operations.createReport(reportPeriod(input));
+  });
+  handle('operations:retention', () => { auth.require(); return operations.getRetention(); });
+  handle('operations:set-retention', input => {
+    auth.require();
+    const settings: RetentionSettings = cleanRetention(input);
+    return operations.updateRetention(settings);
+  });
+  handle('operations:export', async (format, input) => {
+    auth.require();
+    if (format !== 'pdf' && format !== 'html' && format !== 'json') throw new Error('Format de rapport invalide.');
+    const report = operations.createReport(reportPeriod(input));
+    const file = await dialog.showSaveDialog(window, {
+      title: 'Enregistrer le rapport de sécurité',
+      defaultPath: `rapport-papa-${new Date().toISOString().slice(0, 10)}.${format}`,
+      filters: [{ name: format.toUpperCase(), extensions: [format] }],
+    });
+    auth.require();
+    if (file.canceled || !file.filePath) return false;
+    if (!path.isAbsolute(file.filePath) || path.extname(file.filePath).toLowerCase() !== `.${format}`) {
+      throw new Error(`Le fichier doit avoir l’extension .${format}.`);
+    }
+    const content = format === 'json' ? reportJson(report) :
+      format === 'html' ? reportHtml(report) : await renderReportPdf(reportHtml(report));
+    auth.require();
+    await writeLocalFile(file.filePath, content);
+    return true;
+  });
+}
+
+function refreshAgent() {
+  if (!agent) return;
+  try {
+    agent.poll(events => { operations.recordEvents(events); });
+    const next = agent.status();
+    if (next.lastSeen && next.state !== agentStatus.state && (next.state === 'limited' || next.state === 'stale')) {
+      operations.recordEvent({
+        id: `agent:${next.state}:${Date.parse(next.lastSeen)}`, at: new Date().toISOString(),
+        type: `anomaly.agent-${next.state}`, source: 'Agent Windows', risk: 'attention', status: 'observed',
+        description: next.state === 'limited' ? 'L’agent Windows signale qu’une source de données n’a pas pu être consultée.' :
+          'L’agent Windows n’a pas envoyé de signe de vie récent. La collecte peut être interrompue.',
+      });
+    }
+    agentStatus = next;
+  } catch (error) {
+    console.error('Échec de la lecture de l’agent Windows :', error);
+    agentStatus = { state: 'limited', lastSeen: agentStatus.lastSeen };
+  }
+}
+
+function updateAgentDownloads() {
+  if (!agent) return;
+  agent.updateDownloads(downloads.recentPaths()).catch(error => {
+    console.error('Impossible de mettre à jour les repères de téléchargement Windows :', error);
+  });
 }
 
 async function createWindow() {
-  auth = new AdminAuth(path.join(app.getPath('userData'), 'admin.json'));
-  store = new SQLiteBookmarkStore(path.join(app.getPath('userData'), 'bookmarks.sqlite'));
+  const userData = app.getPath('userData');
+  auth = new AdminAuth(path.join(userData, 'admin.json'));
+  store = new SQLiteBookmarkStore(path.join(userData, 'bookmarks.sqlite'));
+  history = new History(path.join(userData, 'history.sqlite'));
+  operations = new OperationsStore(path.join(userData, 'operations.sqlite'));
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA && path.isAbsolute(process.env.LOCALAPPDATA)) {
+    agent = new WindowsAgent(path.join(process.env.LOCALAPPDATA, 'Papa Browser'));
+    refreshAgent();
+    agentTimer = setInterval(refreshAgent, 10_000);
+  }
+  pruneTimer = setInterval(() => {
+    try { operations.prune(); } catch (error) { console.error('Échec de la purge du journal :', error); }
+  }, 60 * 60 * 1000);
   window = new BrowserWindow({
     width: 1280, height: 820, minWidth: 800, minHeight: 600, title: 'Papa Browser',
     webPreferences: {
@@ -179,43 +334,58 @@ async function createWindow() {
       webSecurity: true, webviewTag: false
     }
   });
-  view = new WebContentsView({
-    webPreferences: {
-      nodeIntegration: false, contextIsolation: true, sandbox: true,
-      webSecurity: true, webviewTag: false, partition: 'persist:papa-web'
-    }
-  });
-  window.contentView.addChildView(view);
-  resizeView();
-  window.on('resize', resizeView);
+  window.removeMenu();
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
-  view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  view.webContents.on('will-navigate', (event, url) => { if (!isWebUrl(url)) event.preventDefault(); });
-  view.webContents.on('will-redirect', (event, url) => { if (!isWebUrl(url)) event.preventDefault(); });
-  view.webContents.on('did-start-loading', emitState);
-  view.webContents.on('did-stop-loading', emitState);
-  view.webContents.on('did-navigate', emitState);
-  view.webContents.on('did-navigate-in-page', emitState);
-  view.webContents.on('page-title-updated', emitState);
   const webSession = session.fromPartition('persist:papa-web');
-  webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  webSession.setPermissionCheckHandler(() => false);
-  webSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (_details, callback) => callback({ cancel: true }));
-  webSession.on('will-download', (event) => {
-    event.preventDefault();
-    void dialog.showMessageBox(window, { type: 'info', message: 'Les téléchargements ne sont pas encore disponibles.' });
-  });
+  browser = new BrowserTabs(window, webSession, (url, title) => history.record(url, title));
+  downloads = new Downloads(
+    path.join(userData, 'downloads.sqlite'),
+    () => { if (!window.isDestroyed()) window.webContents.send('downloads:changed'); },
+    record => {
+      const details = { extension: record.extension, mime: record.mime, domain: record.domain,
+        bytes: record.received, sha256: record.sha256 ?? '', antivirus: record.antivirus };
+      operations.recordEvent({
+        id: `download:${record.id}`, at: record.at, type: 'download', details,
+        description: record.status === 'completed' ? 'Un fichier a été téléchargé.' :
+          record.status === 'interrupted' ? 'Un téléchargement a été interrompu.' : 'Un téléchargement a été annulé.',
+        source: 'Papa Browser', risk: 'information', status: record.status,
+      });
+      if (record.status === 'completed' && record.executable) operations.recordEvent({
+        id: `executable:${record.id}`, at: record.at, type: 'executable', details,
+        description: 'Le type d’un fichier téléchargé peut permettre d’exécuter du code. Ce n’est pas une détection antivirus.',
+        source: 'Papa Browser', risk: 'attention', status: 'observed',
+      });
+    },
+    updateAgentDownloads,
+  );
+  downloads.attach(webSession, contents => browser.canDownload(contents));
+  updateAgentDownloads();
   await window.loadFile(path.join(here, '../dist/index.html'));
 }
 
-app.whenReady().then(async () => {
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
+});
+if (primary) app.whenReady().then(async () => {
   registerBrowserHandlers();
   registerBookmarkHandlers();
+  registerOperationsHandlers();
   await createWindow();
 }).catch(error => {
   console.error(error);
   app.quit();
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => store?.close());
+app.on('will-quit', () => {
+  clearInterval(pruneTimer);
+  clearInterval(agentTimer);
+  operations?.close();
+  downloads?.close();
+  history?.close();
+  store?.close();
+});

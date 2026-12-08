@@ -1,0 +1,41 @@
+name: Papa Browser Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm ci
+      - run: npm test
+      - run: dotnet run --project apps/windows-agent/tests/WindowsAgent.Tests.csproj -c Release
+      - run: dotnet publish apps/windows-agent/WindowsAgent.csproj -c Release -r win-x64 --self-contained true -p:OutputType=WinExe -o artifacts/agent
+      - run: npm run package:windows
+      - run: npx --no-install electron tests/electron-native.mjs
+      - name: Smoke-test the packaged app on Windows
+        shell: pwsh
+        run: |
+          $env:PAPA_SMOKE_EXECUTABLE = (Resolve-Path artifacts/PapaBrowser-win32-x64/PapaBrowser.exe).Path
+          node tests/electron-smoke.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PapaBrowser-Windows-x64-non-signe
+          path: artifacts/PapaBrowser-win32-x64/
+          if-no-files-found: error
+          retention-days: 30

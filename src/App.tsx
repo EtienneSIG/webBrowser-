@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { Bookmark, BrowserState, Item, Preview, Profile, Result } from './types'
+import type { BrowserState, Item, Preview, Profile, Result } from './types'
+import { DownloadsPanel, HistoryPanel } from './Activity'
+import { BookmarkManager, FavoriteTiles, type ManagedBookmarkNode, type ManagedFolder } from './BookmarkManager'
+import { OperationsAdmin } from './OperationsAdmin'
+import { AgentStatus } from './AgentStatus'
 
-type Page = 'home' | 'browser' | 'favorites' | 'admin'
+type Page = 'home' | 'browser' | 'favorites' | 'activity' | 'admin'
 type Mode = 'skip' | 'new' | 'all'
 type AdminStatus = 'loading' | 'setup' | 'login' | 'authenticated' | 'unavailable'
+const adminSections = {
+  favorites: 'Favoris', downloads: 'Téléchargements', security: 'Sécurité', reports: 'Rapports', settings: 'Configuration',
+} as const
+type AdminSection = keyof typeof adminSections
 
 const initialBrowser: BrowserState = {
   url: '', title: '', canGoBack: false, canGoForward: false, isLoading: false,
+  activeId: '', error: '', tabs: [],
 }
 
 function Icon({ name, size = 22 }: { name: string; size?: number }) {
@@ -55,16 +64,33 @@ function FolderRow({ item, selected, toggle, depth = 0 }: {
   </div>
 }
 
+function FavoriteLinks({ items, onOpen }: { items: ManagedBookmarkNode[]; onOpen: (url: string) => void }) {
+  return <ul className="bookmark-list">
+    {items.map(item => <li key={item.id}>
+      {item.type === 'bookmark' ? <button onClick={() => onOpen(item.url)}>
+        <span className="small-icon"><Icon name="globe" size={19} /></span>
+        <span><strong>{item.name || item.url}</strong><small>{item.url}</small></span>
+        <Icon name="chevron" size={20} />
+      </button> : item.type === 'separator' ? <hr /> : <details className="favorite-folder">
+        <summary><Icon name="folder" size={21} /> {item.name || 'Dossier sans nom'}</summary>
+        {item.children.length ? <FavoriteLinks items={item.children} onOpen={onOpen} /> : <p>Ce dossier est vide.</p>}
+      </details>}
+    </li>)}
+  </ul>
+}
+
 function App() {
   const [page, setPage] = useState<Page>('home')
+  const [activity, setActivity] = useState<'downloads' | 'history'>('downloads')
   const [browser, setBrowser] = useState(initialBrowser)
   const [address, setAddress] = useState('')
   const [error, setError] = useState('')
   const [admin, setAdmin] = useState<AdminStatus>('loading')
+  const [adminSection, setAdminSection] = useState<AdminSection>('favorites')
   const [password, setPassword] = useState('')
   const [passwordConfirm, setPasswordConfirm] = useState('')
   const [busy, setBusy] = useState(false)
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
+  const [bookmarkTree, setBookmarkTree] = useState<ManagedFolder | null>(null)
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [profileId, setProfileId] = useState('')
   const [wizard, setWizard] = useState(false)
@@ -74,6 +100,7 @@ function App() {
   const [mode, setMode] = useState<Mode>('skip')
   const [result, setResult] = useState<Result | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const chromeRef = useRef<HTMLDivElement>(null)
 
   const api = window.papa
   const fail = (message: string) => setError(message)
@@ -84,10 +111,22 @@ function App() {
     api.adminStatus().then(status => {
       if (active) setAdmin(status.authenticated ? 'authenticated' : status.configured ? 'login' : 'setup')
     }).catch(() => { if (active) setAdmin('unavailable') })
-    const unsubscribe = api.onBrowserState(state => {
-      if (active) { setBrowser(state); setAddress(state.url) }
-    })
+    const receive = (state: BrowserState) => { if (active) setBrowser(state) }
+    const unsubscribe = api.onBrowserState(receive)
+    api.browserState().then(receive).catch(() => { if (active) fail('Impossible de charger les onglets.') })
     return () => { active = false; unsubscribe() }
+  }, [api])
+
+  useEffect(() => { setAddress(browser.url) }, [browser.url, browser.activeId])
+
+  useEffect(() => {
+    const chrome = chromeRef.current
+    if (!api || !chrome) return
+    const resize = () => api.setBrowserInset(Math.ceil(chrome.getBoundingClientRect().bottom))
+      .catch(() => fail("Impossible d’ajuster l’affichage du navigateur."))
+    const observer = new ResizeObserver(resize)
+    observer.observe(chrome)
+    return () => observer.disconnect()
   }, [api])
 
   useEffect(() => {
@@ -96,9 +135,9 @@ function App() {
   }, [api, page])
 
   useEffect(() => {
-    if (!api || (page !== 'home' && page !== 'favorites')) return
+    if (!api || page !== 'favorites') return
     let active = true
-    api.listBookmarks().then(items => { if (active) setBookmarks(items) }).catch(() => {
+    api.listManagedBookmarks().then(items => { if (active) setBookmarkTree(items) }).catch(() => {
       if (active) fail('Impossible de charger les favoris.')
     })
     return () => { active = false }
@@ -126,6 +165,13 @@ function App() {
   function goHome() {
     changePage('home')
     if (api) invoke(() => api.home())
+  }
+
+  function newTab() {
+    if (!api) return
+    changePage('browser')
+    invoke(() => api.newTab())
+    document.getElementById('address')?.focus()
   }
 
   async function authenticate(event: FormEvent) {
@@ -201,6 +247,7 @@ function App() {
   }
 
   return <div className="app">
+    <div ref={chromeRef}>
     <header className="browser-header">
       <div className="topline">
         <button className="brand" onClick={goHome} aria-label="Papa Browser, accueil">
@@ -209,6 +256,7 @@ function App() {
         <nav className="top-nav" aria-label="Navigation principale">
           <button className={page === 'home' || page === 'browser' ? 'nav-active' : ''} onClick={goHome}><Icon name="home" size={19} /> Accueil</button>
           <button className={page === 'favorites' ? 'nav-active' : ''} onClick={() => changePage('favorites')}><Icon name="star" size={19} /> Favoris</button>
+          <button className={page === 'activity' ? 'nav-active' : ''} onClick={() => changePage('activity')}>Activité</button>
           <button className={page === 'admin' ? 'nav-active' : ''} onClick={() => changePage('admin')}><Icon name="settings" size={19} /> Administration</button>
         </nav>
         <span className="header-note"><span className="online-dot" /> Votre espace personnel</span>
@@ -231,15 +279,29 @@ function App() {
           <button className="icon-button" aria-label="Agrandir le zoom" disabled={!api || page !== 'browser'} onClick={() => api && invoke(() => api.zoom(1))}>+</button>
         </div>
       </div>
+      {api && <nav className="tabs-row" aria-label="Onglets Internet">
+        {browser.tabs.map(tab => <div className="web-tab" key={tab.id}>
+          <button className="tab-name" aria-current={page === 'browser' && browser.activeId === tab.id ? 'page' : undefined} title={tab.title} onClick={() => {
+            changePage('browser')
+            invoke(() => api.selectTab(tab.id))
+          }}>{tab.title}</button>
+          <button className="tab-close" aria-label={`Fermer ${tab.title}`} onClick={() => invoke(() => api.closeTab(tab.id))}>×</button>
+        </div>)}
+        <button className="tab-add" onClick={newTab} disabled={browser.tabs.length >= 20}>+ Nouvel onglet</button>
+        {page === 'browser' && browser.isLoading && <span className="load-status" role="status">Chargement…</span>}
+      </nav>}
     </header>
 
     {error && <div className="global-error" role="alert"><span>{error}</span><button aria-label="Fermer le message" onClick={() => setError('')}>×</button></div>}
+    {page === 'browser' && browser.error && !error && <p className="browser-error" role="alert">{browser.error}</p>}
+    </div>
 
     {page !== 'browser' && <main className="main">
       {page === 'home' && <div className="home-page">
         <div className="eyebrow"><span className="eyebrow-dot" /> BIENVENUE CHEZ VOUS</div>
         <h1>Bonjour, que souhaitez-vous<br className="desktop-break" /> faire aujourd’hui&nbsp;?</h1>
         <p className="lead">Naviguez sur Internet en toute simplicité, à votre rythme.</p>
+        {api && <FavoriteTiles api={api} onOpen={navigate} />}
         <div className="home-grid">
           <section className="home-card">
             <div className="card-icon"><Icon name="globe" size={27} /></div>
@@ -261,9 +323,20 @@ function App() {
         <div className="breadcrumb">Accueil <Icon name="chevron" size={15} /> Favoris</div>
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> VOS LIENS PRÉFÉRÉS</div><h1>Mes favoris</h1><p className="lead">Retrouvez ici les sites que vous aimez consulter.</p></div><div className="illustration-icon"><Icon name="star" size={35} /></div></div>
         <section className="panel favorites-panel">
-          <div className="panel-heading"><div><h2>Vos sites enregistrés</h2><p>{bookmarks.length} favori{bookmarks.length !== 1 ? 's' : ''}</p></div></div>
-          {bookmarks.length ? <ul className="bookmark-list">{bookmarks.map(bookmark => <li key={bookmark.id}><button onClick={() => navigate(bookmark.url)}><span className="small-icon"><Icon name="globe" size={19} /></span><span><strong>{bookmark.title || bookmark.url}</strong><small>{bookmark.url}</small></span><Icon name="chevron" size={20} /></button></li>)}</ul> : <div className="empty"><Icon name="star" size={28} /><p>Aucun favori pour le moment.</p><span>Vous pouvez importer vos favoris depuis Administration.</span><button className="secondary-button" onClick={() => changePage('admin')}>Aller à Administration</button></div>}
+          <div className="panel-heading"><h2>Vos sites enregistrés</h2></div>
+          {bookmarkTree?.children.length ? <FavoriteLinks items={bookmarkTree.children} onOpen={navigate} /> : bookmarkTree ?
+            <div className="empty"><Icon name="star" size={28} /><p>Aucun favori pour le moment.</p><span>Vous pouvez importer vos favoris depuis Administration.</span><button className="secondary-button" onClick={() => { setAdminSection('favorites'); changePage('admin') }}>Aller à Administration</button></div>
+            : !error && <p role="status">Chargement des favoris…</p>}
         </section>
+      </div>}
+
+      {page === 'activity' && api && <div className="content-page">
+        <div className="page-heading"><div><h1>Mon activité</h1><p className="lead">Retrouvez vos téléchargements et les pages récemment visitées.</p></div></div>
+        <nav className="activity-actions" aria-label="Rubriques d’activité">
+          <button className={activity === 'downloads' ? 'primary-button' : 'secondary-button'} aria-pressed={activity === 'downloads'} onClick={() => setActivity('downloads')}>Téléchargements</button>
+          <button className={activity === 'history' ? 'primary-button' : 'secondary-button'} aria-pressed={activity === 'history'} onClick={() => setActivity('history')}>Historique</button>
+        </nav>
+        {activity === 'downloads' ? <DownloadsPanel api={api} /> : <HistoryPanel api={api} navigate={navigate} />}
       </div>}
 
       {page === 'admin' && <div className="content-page">
@@ -282,19 +355,29 @@ function App() {
             </form>
           </>}
         </section> : <>
-          <div className="breadcrumb"><button onClick={() => { setWizard(false); setError('') }}>Administration</button><Icon name="chevron" size={15} /><span>Favoris</span>{wizard && <><Icon name="chevron" size={15} /><span>Importer</span></>}</div>
+          <div className="breadcrumb"><button onClick={() => { setWizard(false); setError('') }} disabled={busy}>Administration</button><Icon name="chevron" size={15} /><span>{adminSections[adminSection]}</span>{wizard && <><Icon name="chevron" size={15} /><span>Importer</span></>}</div>
           <div className="admin-heading">
-            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPACE ADMINISTRATION</div><h1>{wizard ? 'Importer des favoris' : 'Gérer les favoris'}</h1><p className="lead">{wizard ? 'Retrouvez facilement les sites que vous aviez enregistrés ailleurs.' : 'Gardez vos sites préférés à portée de main.'}</p></div>
+            <div><div className="eyebrow"><span className="eyebrow-dot" /> ESPACE ADMINISTRATION</div><h1>{wizard ? 'Importer des favoris' : adminSections[adminSection]}</h1></div>
             <button className="lock-button" onClick={logout} disabled={busy}><Icon name="lock" size={18} /> Verrouiller</button>
           </div>
-          {!wizard ? <div className="admin-layout">
-            <aside className="side-card"><div className="side-label">ADMINISTRATION</div><div className="side-selected"><Icon name="star" size={20} /> Favoris <Icon name="chevron" size={18} /></div></aside>
+          {!wizard && <nav className="activity-actions" aria-label="Rubriques d’administration">
+            {(Object.keys(adminSections) as AdminSection[]).map(section => <button key={section}
+              className={adminSection === section ? 'primary-button' : 'secondary-button'} aria-pressed={adminSection === section}
+              onClick={() => { setAdminSection(section); setError('') }} disabled={busy}>{adminSections[section]}</button>)}
+          </nav>}
+          {!wizard && api && (adminSection === 'downloads' ? <DownloadsPanel api={api} admin /> :
+            adminSection !== 'favorites' ? <div className="bookmark-admin">
+              {adminSection === 'security' && <AgentStatus api={api} />}
+              <OperationsAdmin api={api} section={adminSection} />
+            </div> : <div className="bookmark-admin">
             <section className="panel manage-panel">
               <div className="panel-heading"><div><h2>Vos favoris, au même endroit</h2><p>Importez les favoris d’un autre navigateur ou d’un fichier.</p></div></div>
               <div className="import-feature"><div className="feature-icon"><Icon name="upload" size={26} /></div><div><h3>Importer des favoris</h3><p>Choisissez leur provenance, vérifiez les dossiers puis confirmez l’importation.</p></div><button className="primary-button" onClick={startWizard} disabled={busy}>Importer <span aria-hidden="true">→</span></button></div>
               <div className="reassurance"><Icon name="lock" size={19} /><span>Vos favoris restent sur cet appareil.</span></div>
             </section>
-          </div> : <div className="wizard-layout">
+            <BookmarkManager api={api} onOpen={navigate} />
+          </div>)}
+          {wizard && <div className="wizard-layout">
             <aside className="steps-card" aria-label="Étapes de l’importation">
               <div className="side-label">IMPORTATION</div>
               {['Choisir la source', 'Vérifier les favoris', 'Confirmer'].map((label, index) => <div key={label} className={`step-item ${step === index + 1 ? 'current' : ''} ${step > index + 1 ? 'complete' : ''}`} aria-current={step === index + 1 ? 'step' : undefined}><span className="step-number">{step > index + 1 ? <Icon name="check" size={17} /> : index + 1}</span><span><strong>{label}</strong><small>Étape {index + 1} sur 3</small></span></div>)}
