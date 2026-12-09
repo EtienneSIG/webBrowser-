@@ -1,11 +1,12 @@
 param(
-    [Parameter(Mandatory)] [string] $Installer,
+    [string] $Installer,
     [Parameter(Mandatory)] [string] $Application,
     [Parameter(Mandatory)] [string] $Publisher,
     [string] $Agent
 )
 $ErrorActionPreference = 'Stop'
-$files = @($Installer, $Application)
+$files = @($Application)
+if ($Installer) { $files += $Installer }
 if ($Agent) { $files += $Agent }
 foreach ($file in $files) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file

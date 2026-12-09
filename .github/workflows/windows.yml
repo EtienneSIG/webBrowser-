@@ -5,15 +5,36 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      signpath:
+        description: 'Demander la signature SignPath (projet public accepte uniquement)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  npm_config_registry: https://packagefeedproxy.microsoft.io/npm/
 
 jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 20
+    outputs:
+      unsigned-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      version: ${{ steps.agent.outputs.version }}
     steps:
+      - name: Refuse premature SignPath requests
+        if: github.event_name == 'workflow_dispatch' && inputs.signpath
+        shell: pwsh
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          BUILD_REF: ${{ github.ref }}
+        run: |
+          if ($env:REPOSITORY_PRIVATE -ne 'false' -or $env:BUILD_REF -ne 'refs/heads/main') {
+            throw 'SignPath requires a public repository and a manual build of main. No signing request was sent.'
+          }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -24,8 +45,21 @@ jobs:
           dotnet-version: '10.0.x'
       - run: npm ci
       - run: npm test
+      - name: Test publisher verification
+        shell: pwsh
+        run: .\tests\verify-publisher.test.ps1
       - run: dotnet run --project apps/windows-agent/tests/WindowsAgent.Tests.csproj -c Release
-      - run: dotnet publish apps/windows-agent/WindowsAgent.csproj -c Release -r win-x64 --self-contained true -p:OutputType=WinExe -o artifacts/agent
+      - name: Publish the Windows agent with release metadata
+        id: agent
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            throw 'Unsupported release version.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          dotnet publish apps\windows-agent\WindowsAgent.csproj -c Release -r win-x64 --self-contained true -p:OutputType=WinExe "-p:Version=$version" -p:Product=PapaBrowser -p:IncludeSourceRevisionInInformationalVersion=false -o artifacts\agent
+          if ($LASTEXITCODE -ne 0) { throw 'Windows agent build failed.' }
       - run: npm run package:windows
       - run: npx --no-install electron tests/electron-native.mjs
       - name: Smoke-test the packaged app on Windows
@@ -34,6 +68,7 @@ jobs:
           $env:PAPA_SMOKE_EXECUTABLE = (Resolve-Path artifacts/PapaBrowser-win32-x64/PapaBrowser.exe).Path
           node tests/electron-smoke.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: unsigned
         with:
           name: PapaBrowser-Windows-x64-non-signe
           path: artifacts/PapaBrowser-win32-x64/
@@ -65,3 +100,57 @@ jobs:
             }
             Remove-Item $publicFile, $privateFile -ErrorAction SilentlyContinue
           }
+
+  signpath:
+    if: github.event_name == 'workflow_dispatch' && inputs.signpath
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    environment: signpath-production
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - name: Check SignPath configuration
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          foreach ($name in @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_ARTIFACT_CONFIGURATION_SLUG', 'SIGNPATH_PUBLISHER')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing configuration: $name. No signing request was sent."
+            }
+          }
+      - name: Request signing and wait for approval
+        uses: SignPath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.windows.outputs.unsigned-artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: artifacts\signpath-signed
+          parameters: |
+            version: ${{ toJSON(needs.windows.outputs.version) }}
+      - name: Verify the returned signatures and publisher
+        shell: pwsh
+        env:
+          SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          .\scripts\verify-publisher.ps1 -Application artifacts\signpath-signed\PapaBrowser.exe -Agent artifacts\signpath-signed\resources\agent\Papa.WindowsAgent.exe -Publisher $env:SIGNPATH_PUBLISHER
+          .\scripts\verify-publisher.ps1 -Application artifacts\signpath-signed\resources\agent\Papa.WindowsAgent.dll -Publisher $env:SIGNPATH_PUBLISHER
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PapaBrowser-Windows-x64-signe-SignPath
+          path: artifacts\signpath-signed\
+          if-no-files-found: error
+          retention-days: 30
